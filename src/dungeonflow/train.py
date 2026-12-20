@@ -87,7 +87,9 @@ def main() -> None:
 
     model = VelocityField(a.dim, a.depth).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps,
+        # Au moins 2 pas de montée, sinon OneCycleLR divise par zéro sur les petits essais.
+        pct_start=max(0.05, 2 / a.steps))
     # La validation et l'échantillonnage restent en float32.
     scaler = torch.amp.GradScaler(dev, enabled=a.fp16)
     batches = itertools.chain.from_iterable(itertools.repeat(loader))

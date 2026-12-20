@@ -49,7 +49,9 @@ def main() -> None:
 
     model = VelocityField().to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.0)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, 1e-3, total_steps=a.steps, pct_start=0.05)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, 1e-3, total_steps=a.steps,
+        # Au moins 2 pas de montée, sinon OneCycleLR divise par zéro sur les petits essais.
+        pct_start=max(0.05, 2 / a.steps))
     t0 = time.time()
     for s in range(a.steps):
         loss = loss_fn(model, batch)
