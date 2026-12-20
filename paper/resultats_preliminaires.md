@@ -100,7 +100,57 @@ chevauchements en rouge.
   voisines, rarement des empilements. C'est cohérent avec l'absence de couloirs dans le
   modèle.
 
-## 5. Notes techniques
+## 5. Protocole figé, version 1 (étape A2)
+
+Jeu de test figé de `protocol/` : 50 graphes neufs par taille, de 20 à 100 salles.
+Définitions complètes dans `protocol/README.md`. Le modèle `v0` génère 16 plans par
+graphe ; Edgar 2 plans par graphe, en un seul passage à 60 s par plan, dont on tire
+aussi le résultat à 10 s. Un plan est **valide** après accrochage à la grille s'il n'a
+aucun chevauchement et si chaque paire de salles reliées l'est par une porte directe ou
+par un couloir droit de 1 à 6 cases, aux règles de portes d'Edgar.
+
+| Salles | Edgar 10 s : valides | Edgar 60 s : valides | Edgar 60 s : pass@2 | `v0` : valides | `v0` : sans chevauch. | `v0` : arêtes OK | Diversité Edgar / `v0` | Nouveauté Edgar / `v0` |
+|---|---|---|---|---|---|---|---|---|
+| 20 | 100 % | 100 % | 100 % | 0 % | 6 % | 62 % | 6,2 / 6,0 | 2,09 / 2,13 |
+| 30 | 100 % | 100 % | 100 % | 0 % | 1 % | 59 % | 7,2 / 7,4 | 2,23 / 2,25 |
+| 40 | 95 % | 98 % | 98 % | 0 % | 0 % | 56 % | 7,6 / 8,3 | 2,31 / 2,28 |
+| 50 | 85 % | 95 % | 96 % | 0 % | 0 % | 54 % | 9,3 / 9,0 | – |
+| 60 | 63 % | 79 % | 84 % | 0 % | 0 % | 50 % | 9,5 / 9,9 | – |
+| 80 | 34 % | 47 % | 48 % | 0 % | 0 % | 46 % | 10,9 / 11,1 | – |
+| 100 | 21 % | 32 % | 42 % | 0 % | 0 % | 41 % | 14,5 / 11,4 | – |
+
+Diversité et nouveauté en cases par coordonnée. Celles d'Edgar ne portent que sur les
+graphes où il a réussi, ce qui les rend moins fiables à 80 et 100 salles. Temps médian
+d'un plan réussi d'Edgar : 0,03 s à 20 salles, 1,1 s à 80, 4 s à 100. Temps du modèle,
+par plan en lots de 256 : 5 ms à 20 salles, 64 ms à 100. `pass@16` du modèle : 0 % à
+toutes les tailles.
+
+**Contrôle** : les 551 plans produits par Edgar sont tous valides, avec ses couloirs
+comme avec la recherche automatique ; les 4 986 plans d'Edgar des données
+d'entraînement et de développement aussi.
+
+### Lecture
+
+- **Avec un critère strict, `v0` ne produit aucun plan valide, même à 20 salles.**
+  L'ancien critère « propre », moins de 1 % de surface chevauchée, en comptait 39 % :
+  il masquait le défaut principal. Après accrochage, 38 à 59 % des paires de salles
+  reliées ne peuvent pas être jointes par un couloir droit : elles sont en diagonale,
+  trop décalées pour une porte, ou trop éloignées. S'y ajoutent des chevauchements
+  résiduels dans presque tous les plans.
+- **Ce n'est pas un défaut de diversité ni de mémorisation.** La diversité du modèle est
+  celle d'Edgar, et sa distance aux plans d'entraînement aussi : il ne recopie pas.
+- **Conséquences pour la suite.**
+  - L'étape A3 (couloirs comme éléments) devient indispensable, et non une simple
+    réponse aux relecteurs. Le modèle doit apprendre l'alignement qu'impose un couloir.
+  - « Arêtes OK » et « sans chevauch. » fournissent les récompenses graduées de la
+    phase B.
+  - L'affinage doit d'abord rendre le modèle valide dans la plage d'entraînement, avant
+    de viser les grandes tailles.
+- **Edgar à 60 s** : 95 % à 50 salles, 79 % à 60, 47 % à 80, 32 % à 100. Le budget de
+  60 s ne gagne que 10 à 16 points sur celui de 10 s : la difficulté d'Edgar n'est pas
+  un manque de temps.
+
+## 6. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -134,6 +184,13 @@ uv run python -m dungeonflow.make_graphs data/sizes_graphs.jsonl --count 180 --s
 edgar_gen/bin/Release/net8.0/edgar_gen data/sizes_graphs.jsonl data/sizes_edgar.jsonl 1 10 4
 uv run python -m dungeonflow.eval_sizes runs/v0/last.pt data/sizes_graphs.jsonl data/sizes_edgar.jsonl
 uv run python -m dungeonflow.plot_sizes runs/v0/last.pt data/sizes_graphs.jsonl paper/figures/plans_v0_20-80_salles.png
+
+# Protocole figé, version 1 (Edgar : 49 min sur M1, 4 threads)
+uv run python -m dungeonflow.protocol
+edgar_gen/bin/Release/net8.0/edgar_gen protocol/test_graphs.jsonl protocol/edgar_60s.jsonl 2 60 4
+uv run python -m dungeonflow.sample_plans runs/v0/last.pt runs/v0/plans_test.jsonl
+uv run python -m dungeonflow.evaluate protocol/edgar_60s.jsonl runs/v0/plans_test.jsonl \
+    --train data/plans_v0.jsonl --out runs/v0/eval_test.json
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la

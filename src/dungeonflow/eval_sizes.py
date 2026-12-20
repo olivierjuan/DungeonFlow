@@ -1,5 +1,8 @@
 """Qualité des plans selon le nombre de salles : modèle contre Edgar, mêmes graphes.
 
+Remplacé par `dungeonflow.evaluate` (protocole figé) ; conservé pour reproduire les
+résultats préliminaires de `paper/resultats_preliminaires.md`.
+
 Usage : python -m dungeonflow.eval_sizes runs/v0/last.pt graphes.jsonl [plans_edgar.jsonl]
 """
 import argparse

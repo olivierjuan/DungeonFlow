@@ -69,7 +69,7 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 |---|---|---|---|---|
 | A0 ✅ | Committer `paper/` et l'état actuel | Haiku | low | |
 | A1 ✅ | Installer LaTeX et compiler `main.tex` | Sonnet | low | A0 |
-| A2 | Figer le protocole, les jeux de test et les métriques | **Opus** | **high** | A0 |
+| A2 ✅ | Figer le protocole, les jeux de test et les métriques | **Opus** | **high** | A0 |
 | A3 | Couloirs comme éléments du modèle | Opus | medium | A2 |
 | A4 | Dataset de 10 000 graphes, entraînement `v1` | Sonnet | low | A3 |
 | A5 | Revue de littérature : troisième domaine, mosaïques, généralisation en longueur | **Opus** | **high** | |
@@ -126,6 +126,20 @@ dernier.
 - Critère de fin : tests unitaires des métriques ; les plans d'Edgar obtiennent 100 % de
   validité.
 - Pourquoi Opus : ces définitions conditionnent toutes les conclusions de l'article.
+- **Fait** (21 décembre 2026) : `protocol/` (jeux de test et de développement, plans
+  d'Edgar à 60 s, définitions dans `protocol/README.md`), `sample_plans.py`,
+  `evaluate.py`, `tests/test_protocol.py`. Tous les plans d'Edgar sont valides.
+- **Constat** : avec ce critère strict, `v0` ne produit **aucun** plan valide, même à
+  20 salles. 38 à 59 % des paires de salles reliées ne peuvent pas être jointes par un
+  couloir droit. Diversité et nouveauté sont au niveau d'Edgar. Détails dans
+  `resultats_preliminaires.md`, section 5.
+- **Écarts au plan initial** :
+  - Edgar donne 2 plans par graphe, pas plus, pour tenir en 49 minutes.
+  - Le résultat à 10 s est tiré du passage à 60 s, ce qui est légitime parce qu'Edgar
+    est déterministe à seed fixée.
+  - Deux mesures graduées sont ajoutées, « sans chevauch. » et « arêtes OK », parce que
+    la validité vaut 0 % pour `v0`.
+  - Un jeu de développement est ajouté pour les réglages.
 
 **A3. Couloirs comme éléments** · Opus, effort medium
 - Objectif : faire comme HouseDiffusion avec ses portes. Chaque couloir devient un
@@ -134,6 +148,9 @@ dernier.
   relations mises à jour, tests d'équivariance et de padding toujours verts.
 - Critère de fin : nouveau test de surapprentissage à moins de 0,1 case d'erreur
   moyenne.
+- Priorité relevée par A2 : sans couloirs, le modèle n'apprend pas l'alignement qu'ils
+  imposent, et aucun plan n'est valide. Évaluer le résultat par `evaluate.py` sur
+  `protocol/dev_graphs.jsonl`.
 
 **A4. Dataset et entraînement `v1`** · Sonnet, effort low
 - Objectif : 10 000 graphes × 5 plans (environ 1 h d'Edgar sur 4 threads), puis un

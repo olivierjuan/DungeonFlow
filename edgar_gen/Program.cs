@@ -77,6 +77,7 @@ Parallel.For(0, lines.Length, new ParallelOptions { MaxDegreeOfParallelism = thr
         catch (Exception ex) { error = ex.GetType().Name + ": " + ex.Message; }
 
         g["layout_seed"] = seed;
+        g["sample"] = k;
         g["source"] = "edgar";
         g["seconds"] = watch.Elapsed.TotalSeconds;
         g["error"] = error;

@@ -29,6 +29,19 @@ uv run tensorboard --logdir runs                       # http://localhost:6006
 
 Tests : `uv run pytest`.
 
+## Évaluation (protocole figé)
+
+Toute comparaison de méthodes passe par le jeu de test figé de `protocol/` (350 graphes
+de 20 à 100 salles) et un script unique. Définitions et règles : `protocol/README.md`.
+
+```sh
+uv run python -m dungeonflow.sample_plans runs/v0/last.pt runs/v0/plans_test.jsonl
+uv run python -m dungeonflow.evaluate protocol/edgar_60s.jsonl runs/v0/plans_test.jsonl \
+    --train data/plans_v0.jsonl --out runs/v0/eval_test.json
+```
+
+Les réglages se font sur `protocol/dev_graphs.jsonl` (option `--graphs` des deux scripts).
+
 ## Performances (M1, lots de 128)
 
 | Réglage | Temps par pas | Remarque |
@@ -46,4 +59,7 @@ Tests : `uv run pytest`.
 | `data.py` | Normalisation, 8 symétries, relations entre salles, découpage par graphe |
 | `model.py` | Transformer équivariant, attention biaisée par la distance dans le graphe |
 | `flow.py` | Perte de flow matching (torchcfm) et échantillonneur d'Euler |
-| `metrics.py` | Chevauchement, écart entre salles reliées, erreur à permutation près |
+| `metrics.py` | Accrochage, validité, pass@k, diversité, nouveauté, chevauchement, écart |
+| `protocol.py` | Constantes du protocole, génération des jeux de test et de développement |
+| `sample_plans.py` | Plans d'un modèle sur un jeu de graphes, au format d'Edgar |
+| `evaluate.py` | Évaluation unique : un tableau par méthode, une ligne par taille |

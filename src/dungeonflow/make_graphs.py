@@ -4,6 +4,7 @@ import json
 import random
 
 from .graphs import generate, to_record
+from .protocol import TEST_SEED_START
 
 
 def main() -> None:
@@ -13,6 +14,8 @@ def main() -> None:
     p.add_argument("--sizes", type=int, nargs="+", default=[10, 15, 20, 30, 40])
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
+    if a.seed + a.count > TEST_SEED_START:
+        p.error(f"les seeds à partir de {TEST_SEED_START} sont réservées au jeu de test")
     with open(a.out, "w") as f:
         for i in range(a.count):
             seed = a.seed + i
