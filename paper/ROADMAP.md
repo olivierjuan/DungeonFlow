@@ -67,8 +67,8 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 
 | # | Étape | Modèle | Effort | Dépend de |
 |---|---|---|---|---|
-| A0 | Committer `paper/` et l'état actuel | Haiku | low | |
-| A1 | Installer LaTeX et compiler `main.tex` | Sonnet | low | A0 |
+| A0 ✅ | Committer `paper/` et l'état actuel | Haiku | low | |
+| A1 ✅ | Installer LaTeX et compiler `main.tex` | Sonnet | low | A0 |
 | A2 | Figer le protocole, les jeux de test et les métriques | **Opus** | **high** | A0 |
 | A3 | Couloirs comme éléments du modèle | Opus | medium | A2 |
 | A4 | Dataset de 10 000 graphes, entraînement `v1` | Sonnet | low | A3 |
