@@ -10,9 +10,10 @@ import torch
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
-from .data import Dungeons, SizeBatches, boxes, collate, denormalize, load, split_by_graph
+from .data import (Dungeons, SizeBatches, boxes, collate, denormalize, element_boxes, load, split_by_graph,
+                   with_corridors)
 from .flow import loss_fn, sample
-from .metrics import mean_gap, overlap_ratio
+from .metrics import mean_gap, overlap_ratio, realizable_edges, snap, validity
 from .model import VelocityField
 from .overfit import draw
 
@@ -24,6 +25,29 @@ def to(batch, dev):
     return {k: v.to(dev) for k, v in batch.items()}
 
 
+def plan_scores(out: np.ndarray, shown: list[dict], corridors: bool) -> dict[str, float]:
+    """Mesures du protocole (`protocol/README.md`) sur les plans générés pour `shown`.
+
+    Avec couloirs, la validité stricte exige les couloirs générés ; « recalculés » ne
+    garde que les salles et cherche les couloirs, comme pour un modèle sans couloirs.
+    """
+    valid, recalc, edges, ov, gap = [], [], [], [], []
+    for b, r in zip(out, shown):
+        n = len(r["types"])
+        rooms = snap(b[:n])
+        cor = snap(b[n : n + len(r["edges"])]) if corridors else None
+        valid.append(validity(rooms, r, cor)[0])
+        recalc.append(validity(rooms, r)[0] if corridors else valid[-1])
+        edges.append(realizable_edges(rooms, r))
+        ov.append(overlap_ratio(b[:n]))
+        gap.append(mean_gap(b[:n], r))
+    out = {"plans/valides": np.mean(valid), "plans/aretes_ok": np.mean(edges),
+           "plans/chevauchement": np.mean(ov), "plans/ecart": np.mean(gap)}
+    if corridors:
+        out["plans/valides_couloirs_recalcules"] = np.mean(recalc)
+    return {k: float(v) for k, v in out.items()}
+
+
 @torch.no_grad()
 def evaluate(model, val_batches, shown, shown_batch, writer, step, dev) -> dict[str, float]:
     model.eval()
@@ -32,18 +56,17 @@ def evaluate(model, val_batches, shown, shown_batch, writer, step, dev) -> dict[
         torch.manual_seed(0)
         val = float(np.mean([loss_fn(model, to(b, dev)).item() for b in val_batches]))
         out = denormalize(sample(model, to(shown_batch, dev))).cpu().numpy()
-    plans = [out[i, : len(r["types"])] for i, r in enumerate(shown)]
-    scores = {
-        "perte/validation": val,
-        "plans/chevauchement": float(np.mean([overlap_ratio(b) for b in plans])),
-        "plans/ecart": float(np.mean([mean_gap(b, r) for b, r in zip(plans, shown)])),
-    }
+    c = model.corridors
+    n_el = [len(r["types"]) + (len(r["edges"]) if c else 0) for r in shown]
+    plans = [out[i, :m] for i, m in enumerate(n_el)]
+    scores = {"perte/validation": val, **plan_scores(plans, shown, c)}
     for k, v in scores.items():
         writer.add_scalar(k, v, step)
     fig, axes = plt.subplots(2, 4, figsize=(14, 7))
     for i in range(min(4, len(shown))):
-        draw(axes[0, i], boxes(shown[i]), shown[i], "Edgar")
-        draw(axes[1, i], plans[i], shown[i], f"flow, pas {step}")
+        rec = with_corridors(shown[i]) if c else shown[i]
+        draw(axes[0, i], element_boxes(shown[i], c), rec, "Edgar")
+        draw(axes[1, i], plans[i], rec, f"flow, pas {step}")
     fig.tight_layout()
     writer.add_figure("donjons", fig, step)
     model.train()
@@ -60,6 +83,8 @@ def main() -> None:
     p.add_argument("--dim", type=int, default=128)
     p.add_argument("--depth", type=int, default=6)
     p.add_argument("--eval-every", type=int, default=500)
+    p.add_argument("--corridors", action=argparse.BooleanOptionalAction, default=False,
+                   help="couloirs comme éléments du plan (graphe subdivisé)")
     p.add_argument("--fp16", action=argparse.BooleanOptionalAction, default=False,
                    help="calcul en demi-précision (autocast float16) ; aucun gain mesuré sur M1")
     a = p.parse_args()
@@ -67,14 +92,16 @@ def main() -> None:
     dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
 
     train, test = split_by_graph(load(a.data))
+    if a.corridors:  # plans sans couloirs : anciens fichiers d'Edgar
+        train, test = ([r for r in rs if r.get("corridors")] for rs in (train, test))
     if len(train) < a.batch:
         p.error(f"{len(train)} plans d'entraînement, moins que --batch {a.batch}")
-    train_ds, test_ds = Dungeons(train), Dungeons(test, train=False)
+    train_ds, test_ds = Dungeons(train, corridors=a.corridors), Dungeons(test, train=False, corridors=a.corridors)
     loader = DataLoader(train_ds, batch_sampler=SizeBatches(train_ds.sizes(), a.batch), collate_fn=collate)
     val_batches = list(DataLoader(test_ds, batch_sampler=SizeBatches(test_ds.sizes(), a.batch, False),
                                   collate_fn=collate))
     shown = list({r["graph_id"]: r for r in test}.values())[:64]
-    ds = Dungeons(shown, train=False)
+    ds = Dungeons(shown, train=False, corridors=a.corridors)
     shown_batch = collate([ds[i] for i in range(len(ds))])
 
     run = pathlib.Path("runs") / a.name
@@ -82,10 +109,11 @@ def main() -> None:
     writer.add_text("config", "\n".join(f"- {k}: {v}" for k, v in vars(a).items()))
     # Références d'Edgar, en courbes plates, pour lire directement l'écart à combler.
     ref = {"chevauchement": np.mean([overlap_ratio(boxes(r)) for r in shown]),
-           "ecart": np.mean([mean_gap(boxes(r), r) for r in shown])}
+           "ecart": np.mean([mean_gap(boxes(r), r) for r in shown]),
+           "aretes_ok": 1.0, "valides": 1.0}
     print(f"{len(train)} plans d'entraînement, {len(test)} de test, sur {dev} -> {run}")
 
-    model = VelocityField(a.dim, a.depth).to(dev)
+    model = VelocityField(a.dim, a.depth, corridors=a.corridors).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps,
         # Au moins 2 pas de montée, sinon OneCycleLR divise par zéro sur les petits essais.

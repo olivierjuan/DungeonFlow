@@ -15,17 +15,9 @@ import numpy as np
 import torch
 
 from . import protocol
-from .data import collate, denormalize, relations
+from .data import collate, denormalize, graph_inputs
 from .flow import sample
-from .graphs import TYPES
-from .model import VelocityField
-
-
-def load_model(checkpoint: str, dev: str) -> VelocityField:
-    ck = torch.load(checkpoint, map_location=dev)
-    model = VelocityField(ck["args"]["dim"], ck["args"]["depth"]).to(dev).eval()
-    model.load_state_dict(ck["model"])
-    return model
+from .model import load_checkpoint
 
 
 def _sync(dev: str) -> None:
@@ -48,7 +40,7 @@ def main() -> None:
     a = p.parse_args()
     name = "model:" + (a.name or Path(a.checkpoint).parent.name)
     dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
-    model = load_model(a.checkpoint, dev)
+    model = load_checkpoint(a.checkpoint, dev)
     torch.manual_seed(a.seed)
 
     by_size = defaultdict(list)
@@ -59,11 +51,12 @@ def main() -> None:
     with open(a.out, "w") as f:
         for n, recs in sorted(by_size.items()):
             jobs = [(r, k) for k in range(a.samples) for r in recs]
-            cache = {r["graph_id"]: (np.array([TYPES.index(t) for t in r["types"]]), relations(r)) for r in recs}
+            cache = {r["graph_id"]: graph_inputs(r, model.corridors) for r in recs}
             start = time.perf_counter()
             for i in range(0, len(jobs), a.batch):
                 chunk = jobs[i : i + a.batch]
-                batch = collate([(np.zeros((n, 4), np.float32), *cache[r["graph_id"]]) for r, _ in chunk])
+                batch = collate([(np.zeros((len(cache[r["graph_id"]][0]), 4), np.float32), *cache[r["graph_id"]])
+                                 for r, _ in chunk])
                 t0 = time.perf_counter()
                 out = denormalize(sample(model, {k: v.to(dev) for k, v in batch.items()}, a.steps))
                 _sync(dev)
@@ -71,9 +64,11 @@ def main() -> None:
                 for (r, k), b in zip(chunk, out.cpu().numpy()):
                     rec = {key: r[key] for key in ("graph_id", "seed", "types", "edges")}
                     # Même format qu'Edgar : coin bas-gauche, en flottants (accrochage à l'évaluation).
-                    rec["rooms"] = [{"x": float(cx - w / 2), "y": float(cy - h / 2), "w": float(w), "h": float(h)}
-                                    for cx, cy, w, h in b[:n]]
-                    rec |= {"corridors": None, "source": name, "sample": k, "seconds": per_plan,
+                    corner = [{"x": float(cx - w / 2), "y": float(cy - h / 2), "w": float(w), "h": float(h)}
+                              for cx, cy, w, h in b[: n + len(r["edges"])]]
+                    rec["rooms"] = corner[:n]
+                    rec["corridors"] = corner[n:] if model.corridors else None
+                    rec |= {"source": name, "sample": k, "seconds": per_plan,
                             "error": None, "steps": a.steps, "sample_seed": a.seed}
                     f.write(json.dumps(rec) + "\n")
             print(f"{n:4d} salles : {len(jobs)} plans en {time.perf_counter() - start:.1f} s", flush=True)

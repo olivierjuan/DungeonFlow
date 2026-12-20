@@ -24,6 +24,8 @@ uv run python -m dungeonflow.bench data/plans.jsonl   # réussite et temps par t
 uv run python -m dungeonflow.overfit data/plans.jsonl
 # 4. Entraînement
 uv run python -m dungeonflow.train data/plans.jsonl --name v0
+# Couloirs comme éléments du plan (étape A3) : --corridors, ici et pour overfit
+uv run python -m dungeonflow.train data/plans.jsonl --name v0c --corridors
 uv run tensorboard --logdir runs                       # http://localhost:6006
 ```
 
@@ -56,8 +58,8 @@ Les réglages se font sur `protocol/dev_graphs.jsonl` (option `--graphs` des deu
 |---|---|
 | `graphs.py` | Grammaire de graphes et vérification de jouabilité |
 | `edgar_gen/` | Graphes vers plans avec Edgar (C#) |
-| `data.py` | Normalisation, 8 symétries, relations entre salles, découpage par graphe |
-| `model.py` | Transformer équivariant, attention biaisée par la distance dans le graphe |
+| `data.py` | Normalisation, 8 symétries, relations entre éléments, graphe subdivisé par les couloirs, découpage par graphe |
+| `model.py` | Transformer équivariant, attention biaisée par la distance dans le graphe ; avec ou sans couloirs |
 | `flow.py` | Perte de flow matching (torchcfm) et échantillonneur d'Euler |
 | `metrics.py` | Accrochage, validité, pass@k, diversité, nouveauté, chevauchement, écart |
 | `protocol.py` | Constantes du protocole, génération des jeux de test et de développement |

@@ -113,3 +113,82 @@ def test_size_batches_cover_everything_once():
     padding = sum(max(sizes[i] for i in b) * len(b) - sum(sizes[i] for i in b) for b in batches)
     assert padding <= 4 * (40 - 10)  # au plus un lot mixte par frontière de taille
     assert list(SizeBatches(sizes, 6, seed=1)) != list(SizeBatches(sizes, 6, seed=2))
+
+
+# --- Couloirs comme éléments ----------------------------------------------------------
+
+from dungeonflow.data import FAR, FAR_C, LOCKED, LOCKED_C, N_REL_C, TOKEN_TYPES, relations, with_corridors  # noqa: E402
+from dungeonflow.model import load_checkpoint  # noqa: E402
+
+
+def fake_c(seed, n):
+    r = fake(seed, n)
+    rng = np.random.default_rng(seed + 1)
+    r["corridors"] = [dict(zip("xywh", map(int, [*rng.integers(0, 60, 2), 1, rng.choice([2, 4, 6])])))
+                      for _ in r["edges"]]
+    return r
+
+
+def batch_c(*recs):
+    ds = Dungeons(list(recs), train=False, corridors=True)
+    return collate([ds[i] for i in range(len(ds))])
+
+
+@pytest.fixture
+def model_c():
+    torch.manual_seed(0)
+    m = VelocityField(32, 2, 4, corridors=True).eval()
+    for p in m.parameters():
+        torch.nn.init.normal_(p, std=0.2)
+    return m
+
+
+def test_with_corridors_subdivides_graph():
+    r = fake_c(4, 12)
+    n, E = 12, len(r["edges"])
+    g = with_corridors(r)
+    assert g["types"] == r["types"] + ["couloir"] * E and g["n_rooms"] == n
+    assert len(g["edges"]) == 2 * E and len(g["rooms"]) == n + E
+    for k, e in enumerate(r["edges"]):
+        assert g["edges"][2 * k] == {"a": e["a"], "b": n + k, "lock": e["lock"]}
+        assert g["edges"][2 * k + 1] == {"a": n + k, "b": e["b"], "lock": e["lock"]}
+
+
+def test_corridor_relations_double_room_distances():
+    r = fake_c(6, 15)
+    rel, rel_c = relations(r), relations(r, corridors=True)
+    n = 15
+    assert rel_c.shape == (n + len(r["edges"]),) * 2 and rel_c.max() < N_REL_C
+    rooms = rel_c[:n, :n]
+    plain = (rel < FAR) & (rel != LOCKED)
+    assert (rooms[plain] == 2 * rel[plain]).all()   # 1 à 5 sauts deviennent 2 à 10
+    for k, e in enumerate(r["edges"]):               # un couloir est voisin de ses deux salles
+        want = LOCKED_C if e["lock"] is not None else 1
+        assert rel_c[e["a"], n + k] == rel_c[n + k, e["b"]] == want
+
+
+def test_corridor_types_extend_room_types():
+    assert TOKEN_TYPES[:5] == ["entree", "combat", "tresor", "cle", "boss"]   # checkpoints v0 inchangés
+    b = batch_c(fake_c(1, 10))
+    assert (b["types"][0, 10:] == TOKEN_TYPES.index("couloir")).all()
+
+
+def test_corridor_model_padding_and_equivariance(model_c):
+    r1, r2 = fake_c(1, 10), fake_c(2, 20)
+    m1 = 10 + len(r1["edges"])
+    alone, padded = run(model_c, batch_c(r1)), run(model_c, batch_c(r1, r2))
+    assert torch.allclose(alone[0], padded[0, :m1], atol=1e-4)
+    b = batch_c(fake_c(3, 12))
+    p = torch.randperm(b["x"].shape[1])
+    q = {"x": b["x"][:, p], "types": b["types"][:, p], "rel": b["rel"][:, p][:, :, p], "mask": b["mask"]}
+    assert torch.allclose(run(model_c, b)[:, p], run(model_c, q), atol=1e-4)
+
+
+def test_corridor_checkpoint_roundtrip(tmp_path):
+    m = VelocityField(32, 2, corridors=True)
+    torch.save({"model": m.state_dict(), "args": {"dim": 32, "depth": 2, "corridors": True}}, tmp_path / "c.pt")
+    torch.save({"model": VelocityField(32, 2).state_dict(), "args": {"dim": 32, "depth": 2}}, tmp_path / "v0.pt")
+    assert load_checkpoint(tmp_path / "c.pt", "cpu").corridors
+    assert not load_checkpoint(tmp_path / "v0.pt", "cpu").corridors
+    loss_fn(m, batch_c(fake_c(1, 10), fake_c(2, 15))).backward()
+    assert m.head.weight.grad.abs().sum() > 0

@@ -15,7 +15,7 @@ import torch
 from .data import Dungeons, boxes, collate, denormalize
 from .flow import sample
 from .metrics import mean_gap, overlap_ratio
-from .model import VelocityField
+from .model import load_checkpoint
 
 OK = 0.01  # un plan est « propre » si moins de 1 % de sa surface se chevauche
 
@@ -34,9 +34,9 @@ def main() -> None:
     p.add_argument("--samples", type=int, default=4, help="plans générés par graphe")
     a = p.parse_args()
     dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
-    ck = torch.load(a.checkpoint, map_location=dev)
-    model = VelocityField(ck["args"]["dim"], ck["args"]["depth"]).to(dev).eval()
-    model.load_state_dict(ck["model"])
+    model = load_checkpoint(a.checkpoint, dev)
+    if model.corridors:
+        p.error("modèle avec couloirs : utiliser dungeonflow.evaluate")
 
     by_size = defaultdict(list)
     with open(a.graphs) as f:

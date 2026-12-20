@@ -12,9 +12,38 @@ from .graphs import TYPES, from_record
 
 POS_SCALE = 20.0
 SIZE_MEAN, SIZE_SCALE = 8.0, 2.0
-# Relation entre deux salles : 0 = soi-même, 1..5 = nombre de sauts, 6 = plus loin,
-# 7 = voisines séparées par une porte verrouillée.
+# Relation entre deux éléments : 0 = soi-même, 1..FAR-1 = nombre de sauts dans le graphe,
+# FAR = plus loin, LOCKED = voisins par une arête verrouillée.
+# Sans couloirs (v0) : les éléments sont les salles, sauts 1 à 5.
 FAR, LOCKED, N_REL = 6, 7, 8
+# Avec couloirs : graphe subdivisé salle – couloir – salle, où toute distance double. On
+# garde donc deux fois plus de sauts (1 à 10) pour distinguer les salles aussi loin.
+FAR_C, LOCKED_C, N_REL_C = 11, 12, 13
+
+CORRIDOR = "couloir"
+TOKEN_TYPES = TYPES + [CORRIDOR]
+
+
+def rel_spec(corridors: bool) -> tuple[int, int, int]:
+    return (FAR_C, LOCKED_C, N_REL_C) if corridors else (FAR, LOCKED, N_REL)
+
+
+def with_corridors(r: dict) -> dict:
+    """Graphe subdivisé : un élément « couloir » par arête, inséré entre ses deux salles.
+
+    Les salles gardent leurs indices 0..n-1 ; le couloir de l'arête k a l'indice n+k, dans
+    l'ordre de `edges`, qui est aussi celui des couloirs d'Edgar. Les deux demi-arêtes
+    héritent du verrou de l'arête. `rooms` contient salles puis couloirs, s'ils existent.
+    """
+    n = len(r["types"])
+    out = {"graph_id": r.get("graph_id"), "n_rooms": n,
+           "types": r["types"] + [CORRIDOR] * len(r["edges"]),
+           "edges": [h for k, e in enumerate(r["edges"])
+                     for h in ({"a": e["a"], "b": n + k, "lock": e["lock"]},
+                               {"a": n + k, "b": e["b"], "lock": e["lock"]})]}
+    if r.get("rooms") and r.get("corridors"):
+        out["rooms"] = r["rooms"] + r["corridors"]
+    return out
 
 
 def load(path: str) -> list[dict]:
@@ -63,29 +92,41 @@ def augment(b: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def relations(r: dict) -> np.ndarray:
-    g = from_record(r)
+def relations(r: dict, corridors: bool = False) -> np.ndarray:
+    """Matrice des relations entre éléments (salles, puis couloirs si `corridors`)."""
+    far, locked, _ = rel_spec(corridors)
+    g = from_record(with_corridors(r) if corridors else r)
     n = len(g)
-    rel = np.full((n, n), FAR, dtype=np.int64)
-    for i, dist in nx.all_pairs_shortest_path_length(g, cutoff=FAR):
+    rel = np.full((n, n), far, dtype=np.int64)
+    for i, dist in nx.all_pairs_shortest_path_length(g, cutoff=far):
         for j, d in dist.items():
-            rel[i, j] = d
+            rel[i, j] = min(d, far)
     for a, b, d in g.edges(data=True):
         if d["lock"] is not None:
-            rel[a, b] = rel[b, a] = LOCKED
+            rel[a, b] = rel[b, a] = locked
     return rel
 
 
+def graph_inputs(r: dict, corridors: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Types des éléments (indices dans TOKEN_TYPES) et relations, pour un graphe."""
+    types = with_corridors(r)["types"] if corridors else r["types"]
+    return np.array([TOKEN_TYPES.index(t) for t in types]), relations(r, corridors)
+
+
+def element_boxes(r: dict, corridors: bool = False) -> np.ndarray:
+    """Boîtes centrées des éléments d'un plan : salles, puis couloirs si `corridors`."""
+    return boxes(with_corridors(r)) if corridors else boxes(r)
+
+
 class Dungeons(torch.utils.data.Dataset):
-    def __init__(self, records: list[dict], train: bool = True):
+    def __init__(self, records: list[dict], train: bool = True, corridors: bool = False):
         self.train = train
         cache: dict[int, tuple] = {}
         self.items = []
         for r in records:
             if r["graph_id"] not in cache:
-                cache[r["graph_id"]] = (
-                    np.array([TYPES.index(t) for t in r["types"]]), relations(r))
-            self.items.append((normalize(boxes(r)), *cache[r["graph_id"]]))
+                cache[r["graph_id"]] = graph_inputs(r, corridors)
+            self.items.append((normalize(element_boxes(r, corridors)), *cache[r["graph_id"]]))
 
     def __len__(self) -> int:
         return len(self.items)

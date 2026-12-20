@@ -189,10 +189,12 @@ def realizable_edges(s: np.ndarray, record: dict) -> float:
 
 
 def corridor_boxes(r: dict) -> np.ndarray | None:
-    """Couloirs d'un enregistrement (Edgar) en boîtes entières, ou None."""
+    """Couloirs d'un plan, accrochés comme les salles, ou None s'il n'en a pas."""
     if not r.get("corridors"):
         return None
-    return np.array([[q["x"], q["y"], q["w"], q["h"]] for q in r["corridors"]], dtype=np.int64)
+    b = np.array([[q["x"], q["y"], q["w"], q["h"]] for q in r["corridors"]], dtype=np.float64)
+    b[:, :2] += b[:, 2:] / 2
+    return snap(b)
 
 
 # --- pass@k ------------------------------------------------------------------------

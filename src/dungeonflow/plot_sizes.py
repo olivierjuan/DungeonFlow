@@ -9,11 +9,13 @@ from collections import defaultdict
 import matplotlib
 import torch
 
-from .data import Dungeons, collate, denormalize
+import numpy as np
+
+from .data import collate, denormalize, graph_inputs, with_corridors
 from .flow import sample
 from .metrics import mean_gap, overlap_ratio
-from .model import VelocityField
-from .overfit import draw
+from .model import load_checkpoint
+from .overfit import COLORS, draw
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -36,34 +38,39 @@ def main() -> None:
     p.add_argument("out")
     p.add_argument("--sizes", type=int, nargs="+", default=[20, 40, 60, 80])
     p.add_argument("--per-size", type=int, default=3)
+    p.add_argument("--title", default="DungeonFlow v0 — plans bruts générés (entraîné jusqu'à 40 salles)")
     a = p.parse_args()
     dev = "mps" if torch.backends.mps.is_available() else "cpu"
-    ck = torch.load(a.checkpoint, map_location=dev)
-    model = VelocityField(ck["args"]["dim"], ck["args"]["depth"]).to(dev).eval()
-    model.load_state_dict(ck["model"])
+    model = load_checkpoint(a.checkpoint, dev)
+    c = model.corridors
     by_size = defaultdict(list)
     with open(a.graphs) as f:
         for r in map(json.loads, f):
-            r["rooms"] = [{"x": 0, "y": 0, "w": 8, "h": 8}] * len(r["types"])
             by_size[len(r["types"])].append(r)
 
     torch.manual_seed(0)
     fig, axes = plt.subplots(a.per_size, len(a.sizes), figsize=(4.6 * len(a.sizes), 4.6 * a.per_size), squeeze=False)
-    for c, n in enumerate(a.sizes):
+    for col, n in enumerate(a.sizes):
         recs = by_size[n][: a.per_size]
-        ds = Dungeons(recs, train=False)
-        out = denormalize(sample(model, {k: v.to(dev) for k, v in collate([ds[i] for i in range(len(ds))]).items()}))
+        inputs = [graph_inputs(r, c) for r in recs]
+        batch = collate([(np.zeros((len(t), 4), np.float32), t, rel) for t, rel in inputs])
+        out = denormalize(sample(model, {k: v.to(dev) for k, v in batch.items()}))
         for r_i, rec in enumerate(recs):
-            b = out[r_i, :n].cpu().numpy()
-            ax = axes[r_i, c]
-            draw(ax, b, rec, f"{n} salles — chevauchement {overlap_ratio(b):.1%}, écart {mean_gap(b, rec):.1f}")
-            overlaps(ax, b)
+            m = len(inputs[r_i][0])
+            b = out[r_i, :m].cpu().numpy()
+            ax = axes[r_i, col]
+            draw(ax, b, with_corridors(rec) if c else rec,
+                 f"{n} salles — chevauchement {overlap_ratio(b[:n]):.1%}, écart {mean_gap(b[:n], rec):.1f}")
+            overlaps(ax, b[:n])
             ax.title.set_fontsize(10)
-    handles = [plt.Rectangle((0, 0), 1, 1, fc=c, ec="k") for c in
-               ["#4caf50", "#90a4ae", "#ffc107", "#29b6f6", "#e53935", "#ff1744"]]
-    fig.legend(handles, ["entrée", "combat", "trésor", "clé", "boss", "chevauchement"], loc="lower center",
-               ncol=6, fontsize=12, frameon=False)
-    fig.suptitle("DungeonFlow v0 — plans bruts générés (entraîné jusqu'à 40 salles)", fontsize=15)
+    names = {"entree": "entrée", "combat": "combat", "tresor": "trésor", "cle": "clé", "boss": "boss",
+             "couloir": "couloir"}
+    keys = [k for k in names if k != "couloir" or c]
+    handles = [plt.Rectangle((0, 0), 1, 1, fc=COLORS[k], ec="k") for k in keys]
+    handles.append(plt.Rectangle((0, 0), 1, 1, fc="#ff1744", ec="k"))
+    fig.legend(handles, [names[k] for k in keys] + ["chevauchement"], loc="lower center",
+               ncol=len(handles), fontsize=12, frameon=False)
+    fig.suptitle(a.title, fontsize=15)
     fig.tight_layout(rect=(0, 0.03, 1, 0.97))
     fig.savefig(a.out, dpi=90)
 

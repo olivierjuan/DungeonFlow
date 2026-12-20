@@ -3,7 +3,8 @@
 Lit un ou plusieurs fichiers de plans (format d'Edgar : une ligne par plan, champs
 `graph_id`, `rooms`, `corridors`, `source`, `sample`, `seconds`, `error`) et affiche un
 tableau par méthode, une ligne par taille. Les plans d'Edgar donnent une méthode par
-budget de temps (`edgar@10s`, `edgar@60s`).
+budget de temps (`edgar@10s`, `edgar@60s`). Un modèle qui génère ses couloirs donne
+aussi une vue « couloirs recalculés », où seules ses salles comptent.
 
 Usage :
   python -m dungeonflow.evaluate protocol/edgar_60s.jsonl runs/v0/plans_test.jsonl \
@@ -56,6 +57,9 @@ def methods(paths: list[str]) -> dict[str, list[tuple[dict, bool]]]:
                         out[f"edgar@{b}s"].append((r, done and r["seconds"] <= b))
                 else:
                     out[r["source"]].append((r, done))
+                    if r.get("corridors"):
+                        # Même plan, couloirs générés ignorés : seules les salles comptent.
+                        out[r["source"] + " (couloirs recalculés)"].append(({**r, "corridors": None}, done))
     return out
 
 
