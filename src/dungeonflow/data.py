@@ -90,9 +90,35 @@ class Dungeons(torch.utils.data.Dataset):
     def __len__(self) -> int:
         return len(self.items)
 
+    def sizes(self) -> list[int]:
+        return [len(b) for b, _, _ in self.items]
+
     def __getitem__(self, i: int):
         b, types, rel = self.items[i]
         return (augment(b, random.randrange(8)) if self.train else b), types, rel
+
+
+class SizeBatches(torch.utils.data.Sampler):
+    """Lots de donjons de tailles voisines, pour limiter le padding.
+
+    Trie par nombre de salles (ordre aléatoire à taille égale), découpe en lots, puis
+    mélange l'ordre des lots. Fonctionne quelle que soit la distribution des tailles.
+    """
+
+    def __init__(self, sizes: list[int], batch_size: int, shuffle: bool = True, seed: int = 0):
+        self.sizes, self.batch_size, self.shuffle = sizes, batch_size, shuffle
+        self.rng = random.Random(seed)
+
+    def __iter__(self):
+        keys = [self.rng.random() if self.shuffle else 0 for _ in self.sizes]
+        order = sorted(range(len(self.sizes)), key=lambda i: (self.sizes[i], keys[i]))
+        batches = [order[i : i + self.batch_size] for i in range(0, len(order), self.batch_size)]
+        if self.shuffle:
+            self.rng.shuffle(batches)
+        return iter(batches)
+
+    def __len__(self) -> int:
+        return -(-len(self.sizes) // self.batch_size)
 
 
 def collate(batch) -> dict[str, torch.Tensor]:

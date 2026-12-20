@@ -10,7 +10,7 @@ import torch
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
-from .data import Dungeons, boxes, collate, denormalize, load, split_by_graph
+from .data import Dungeons, SizeBatches, boxes, collate, denormalize, load, split_by_graph
 from .flow import loss_fn, sample
 from .metrics import mean_gap, overlap_ratio
 from .model import VelocityField
@@ -60,15 +60,19 @@ def main() -> None:
     p.add_argument("--dim", type=int, default=128)
     p.add_argument("--depth", type=int, default=6)
     p.add_argument("--eval-every", type=int, default=500)
+    p.add_argument("--fp16", action=argparse.BooleanOptionalAction, default=False,
+                   help="calcul en demi-précision (autocast float16) ; aucun gain mesuré sur M1")
     a = p.parse_args()
     torch.manual_seed(0)
     dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
 
     train, test = split_by_graph(load(a.data))
-    loader = DataLoader(Dungeons(train), a.batch, shuffle=True, drop_last=True, collate_fn=collate)
-    if not len(loader):
+    if len(train) < a.batch:
         p.error(f"{len(train)} plans d'entraînement, moins que --batch {a.batch}")
-    val_batches = list(DataLoader(Dungeons(test, train=False), a.batch, collate_fn=collate))
+    train_ds, test_ds = Dungeons(train), Dungeons(test, train=False)
+    loader = DataLoader(train_ds, batch_sampler=SizeBatches(train_ds.sizes(), a.batch), collate_fn=collate)
+    val_batches = list(DataLoader(test_ds, batch_sampler=SizeBatches(test_ds.sizes(), a.batch, False),
+                                  collate_fn=collate))
     shown = list({r["graph_id"]: r for r in test}.values())[:64]
     ds = Dungeons(shown, train=False)
     shown_batch = collate([ds[i] for i in range(len(ds))])
@@ -84,18 +88,24 @@ def main() -> None:
     model = VelocityField(a.dim, a.depth).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
+    # La validation et l'échantillonnage restent en float32.
+    scaler = torch.amp.GradScaler(dev, enabled=a.fp16)
     batches = itertools.chain.from_iterable(itertools.repeat(loader))
     t0 = time.time()
     for step, batch in enumerate(itertools.islice(batches, a.steps), 1):
-        loss = loss_fn(model, to(batch, dev))
+        with torch.autocast(dev, torch.float16, enabled=a.fp16):
+            loss = loss_fn(model, to(batch, dev))
         opt.zero_grad()
-        loss.backward()
+        scaler.scale(loss).backward()
+        scaler.unscale_(opt)
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step(), sched.step()
+        scaler.step(opt), scaler.update(), sched.step()
         if step % 50 == 0:
             writer.add_scalar("perte/entrainement", loss.item(), step)
             writer.add_scalar("optim/lr", sched.get_last_lr()[0], step)
             writer.add_scalar("optim/norme_gradient", norm.item(), step)
+            if a.fp16:
+                writer.add_scalar("optim/echelle_fp16", scaler.get_scale(), step)
         if step % a.eval_every == 0 or step == a.steps:
             s = evaluate(model, val_batches, shown, shown_batch, writer, step, dev)
             for k, v in ref.items():

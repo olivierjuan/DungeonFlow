@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from dungeonflow.data import Dungeons, augment, boxes, collate, denormalize, split_by_graph
+from dungeonflow.data import Dungeons, SizeBatches, augment, boxes, collate, denormalize, split_by_graph
 from dungeonflow.flow import _matcher, loss_fn
 from dungeonflow.graphs import generate, to_record
 from dungeonflow.metrics import matched_error, mean_gap, overlap_ratio
@@ -103,3 +103,13 @@ def test_toy_2d_flow():
     d = torch.cdist(x, centers)
     assert (d.min(1).values < 1).float().mean() > 0.93
     assert 0.4 < (d.argmin(1) == 0).float().mean() < 0.6
+
+
+def test_size_batches_cover_everything_once():
+    sizes = [10, 40, 15, 10, 20, 40, 15, 30] * 5
+    batches = list(SizeBatches(sizes, 6))
+    assert sorted(i for b in batches for i in b) == list(range(len(sizes)))
+    assert len(batches) == len(SizeBatches(sizes, 6))
+    padding = sum(max(sizes[i] for i in b) * len(b) - sum(sizes[i] for i in b) for b in batches)
+    assert padding <= 4 * (40 - 10)  # au plus un lot mixte par frontière de taille
+    assert list(SizeBatches(sizes, 6, seed=1)) != list(SizeBatches(sizes, 6, seed=2))

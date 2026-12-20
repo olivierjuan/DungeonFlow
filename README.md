@@ -29,6 +29,14 @@ uv run tensorboard --logdir runs                       # http://localhost:6006
 
 Tests : `uv run pytest`.
 
+## Performances (M1, lots de 128)
+
+| Réglage | Temps par pas | Remarque |
+|---|---|---|
+| Lots mélangés | 148 ms | 43 % de padding |
+| Lots regroupés par taille (par défaut) | 71 ms | Même perte atteinte en deux fois moins de temps, légèrement moins bonne à pas égal |
+| `--fp16` | aucun gain | Le GPU du M1 calcule aussi vite en float32 ; option gardée pour les GPU NVIDIA |
+
 ## Organisation
 
 | Fichier | Rôle |
