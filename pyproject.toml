@@ -1,0 +1,27 @@
+[project]
+name = "dungeonflow"
+version = "0.1.0"
+description = "Flow matching conditionnel pour le placement de salles de donjon"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "torch>=2.5",
+    "torchcfm>=1.0.5",
+    "networkx>=3.3",
+    "numpy>=1.26",
+    "matplotlib>=3.9",
+    "scipy>=1.13",
+    "tensorboard>=2.22.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dungeonflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

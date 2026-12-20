@@ -1,0 +1,10 @@
+.venv/
+.dotnet/
+__pycache__/
+.pytest_cache/
+bin/
+obj/
+data/*
+!data/.gitkeep
+runs/
+.DS_Store
