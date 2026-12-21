@@ -150,7 +150,66 @@ d'entraînement et de développement aussi.
   60 s ne gagne que 10 à 16 points sur celui de 10 s : la difficulté d'Edgar n'est pas
   un manque de temps.
 
-## 6. Notes techniques
+## 6. Couloirs comme éléments (étape A3)
+
+Chaque arête du graphe devient un élément « couloir », inséré entre ses deux salles,
+comme les portes de HouseDiffusion. Une salle et un couloir partagent la même
+représentation : une boîte, un type, des relations. Les distances dans le graphe
+subdivisé doublent ; elles sont tronquées à 10 sauts au lieu de 5. Le modèle `v0c`
+reprend exactement les réglages de `v0` : 20 000 pas, lots de 128, 68 min sur M1.
+
+**Surapprentissage** (10 donjons de `data/bench.jsonl`, 4 000 pas) : erreur moyenne de
+0,055 case sur les salles et couloirs, maximum 0,087. Le critère de A3 (< 0,1) est
+atteint.
+
+**Jeu de développement** (`protocol/dev_graphs.jsonl`, 20 graphes par taille, 16 plans
+par graphe). Seule la colonne « valides » tient compte des couloirs ; les autres ne
+regardent que les salles, ce qui rend la comparaison avec `v0` équitable.
+
+| Salles | Valides `v0` / `v0c` | Arêtes OK `v0` / `v0c` | Sans chevauch. `v0` / `v0c` | Chevauch. `v0` / `v0c` | Couloir prédit exact | Couloir à ≤ 1 case | Temps par plan `v0` / `v0c` |
+|---|---|---|---|---|---|---|---|
+| 20 | 0 % / 0 % | 62 % / **73 %** | 5 % / 2 % | 0,017 / 0,034 | 32 % | 66 % | 12 / 17 ms |
+| 30 | 0 % / 0 % | 59 % / **70 %** | 2 % / 0 % | 0,024 / 0,044 | 26 % | 61 % | 20 / 32 ms |
+| 40 | 0 % / 0 % | 57 % / **67 %** | 0 % / 0 % | 0,032 / 0,053 | 24 % | 58 % | 28 / 53 ms |
+| 50 | 0 % / 0 % | 54 % / **62 %** | 0 % / 0 % | 0,044 / 0,066 | 19 % | 53 % | 40 / 79 ms |
+| 60 | 0 % / 0 % | 51 % / **60 %** | 0 % / 0 % | 0,056 / 0,077 | 16 % | 49 % | 52 / 110 ms |
+| 80 | 0 % / 0 % | 46 % / **53 %** | 0 % / 0 % | 0,089 / 0,113 | 13 % | 41 % | 97 / 214 ms |
+| 100 | 0 % / 0 % | 41 % / **47 %** | 0 % / 0 % | 0,121 / 0,157 | 10 % | 33 % | 145 / 330 ms |
+
+« Couloir prédit exact » : part des arêtes dont le couloir généré, une fois accroché,
+est l'un des couloirs candidats entre les salles générées, ou dont les salles se
+touchent. « À ≤ 1 case » : distance L1 au candidat le plus proche, sur les arêtes qui
+en ont un. Diversité et nouveauté sont inchangées (5,95 et 2,10 à 20 salles). Recalculer
+les couloirs à partir des seules salles ne change rien ici : les chevauchements entre
+salles font échouer presque tous les plans avant l'examen des couloirs.
+
+Figure : `figures/plans_v0c_dev.png`.
+
+### Lecture
+
+- **Les couloirs améliorent la structure.** « Arêtes OK » gagne 6 à 11 points à toutes
+  les tailles, y compris au-delà de 40 salles. Le modèle place mieux les salles reliées
+  côte à côte, alignées et à bonne distance.
+- **Mais le chevauchement double à petite taille** (0,017 → 0,034 à 20 salles). En
+  rapprochant les salles reliées, le modèle les fait davantage déborder les unes sur
+  les autres. La validité reste à 0 %, et le verrou est désormais le chevauchement
+  (98 à 100 % des plans), plus les arêtes.
+- **Les couloirs ont la bonne forme, mais pas toujours la bonne longueur.** Le modèle
+  ne prédit que des longueurs 2, 4 et 6, les seules présentes dans les données d'Edgar,
+  en parts égales. Les salles générées laissent souvent un espace impair, ce qui crée
+  un décalage d'une case. Le couloir et ses deux salles ne sont pas encore cohérents à
+  la case près. C'est une erreur de précision, pas de structure.
+- **Coût** : n + E éléments au lieu de n, avec E ≥ n − 1 arêtes, soit environ le double.
+  Le temps est multiplié par 1,4 à 2,3, à cause de l'attention quadratique.
+- **Conséquences pour la suite.**
+  - A4 doit entraîner `v1` avec couloirs, puisqu'ils améliorent les arêtes sans nuire à
+    la diversité.
+  - L'énergie de B1 doit inclure la cohérence couloir–salles, c'est-à-dire la longueur
+    d'un couloir égale à l'espace entre ses salles, en plus du chevauchement.
+  - Le chevauchement résiduel, de l'ordre de la case, est la cible naturelle du
+    guidage et du RL. Un modèle qui reproduit Edgar « à une case près » ne suffit pas.
+
+## 7. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -191,6 +250,16 @@ edgar_gen/bin/Release/net8.0/edgar_gen protocol/test_graphs.jsonl protocol/edgar
 uv run python -m dungeonflow.sample_plans runs/v0/last.pt runs/v0/plans_test.jsonl
 uv run python -m dungeonflow.evaluate protocol/edgar_60s.jsonl runs/v0/plans_test.jsonl \
     --train data/plans_v0.jsonl --out runs/v0/eval_test.json
+
+# Couloirs comme éléments (A3), sur le jeu de développement
+uv run python -m dungeonflow.overfit data/bench.jsonl --corridors
+uv run python -m dungeonflow.train data/plans_v0.jsonl --name v0c --corridors
+uv run python -m dungeonflow.sample_plans runs/v0/last.pt runs/v0/plans_dev.jsonl --graphs protocol/dev_graphs.jsonl
+uv run python -m dungeonflow.sample_plans runs/v0c/last.pt runs/v0c/plans_dev.jsonl --graphs protocol/dev_graphs.jsonl
+uv run python -m dungeonflow.evaluate runs/v0/plans_dev.jsonl runs/v0c/plans_dev.jsonl \
+    --graphs protocol/dev_graphs.jsonl --train data/plans_v0.jsonl --out runs/v0c/eval_dev.json
+uv run python -m dungeonflow.plot_sizes runs/v0c/last.pt protocol/dev_graphs.jsonl paper/figures/plans_v0c_dev.png \
+    --sizes 20 40 60 100 --per-size 2 --title "v0c (salles et couloirs), graphes de développement"
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la

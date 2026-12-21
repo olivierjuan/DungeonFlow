@@ -70,7 +70,7 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 | A0 ✅ | Committer `paper/` et l'état actuel | Haiku | low | |
 | A1 ✅ | Installer LaTeX et compiler `main.tex` | Sonnet | low | A0 |
 | A2 ✅ | Figer le protocole, les jeux de test et les métriques | **Opus** | **high** | A0 |
-| A3 | Couloirs comme éléments du modèle | Opus | medium | A2 |
+| A3 ✅ | Couloirs comme éléments du modèle | Opus | medium | A2 |
 | A4 | Dataset de 10 000 graphes, entraînement `v1` | Sonnet | low | A3 |
 | A5 | Revue de littérature : troisième domaine, mosaïques, généralisation en longueur | **Opus** | **high** | |
 | C0 | Retrouver le code des mosaïques par graph cuts | **Vous** | | |
@@ -151,10 +151,25 @@ dernier.
 - Priorité relevée par A2 : sans couloirs, le modèle n'apprend pas l'alignement qu'ils
   imposent, et aucun plan n'est valide. Évaluer le résultat par `evaluate.py` sur
   `protocol/dev_graphs.jsonl`.
+- **Fait** (21 décembre 2026) : option `--corridors` dans `train`, `overfit`,
+  `sample_plans` et `plot_sizes`. Le graphe est subdivisé salle–couloir–salle, les
+  relations vont jusqu'à 10 sauts, et le type « couloir » s'ajoute. Les tests
+  d'équivariance et de padding passent. Le test de surapprentissage obtient 0,055 case
+  d'erreur moyenne (maximum 0,087). Le modèle `v0c` est entraîné avec les réglages de
+  `v0`.
+- **Constat** (jeu de développement, section 6 de `resultats_preliminaires.md`) :
+  - « Arêtes OK » gagne 6 à 11 points à toutes les tailles (73 % contre 62 % à 20 salles).
+  - Le chevauchement entre salles double (0,034 contre 0,017) et la validité reste à
+    0 %. Le verrou est désormais le chevauchement.
+  - Les couloirs prédits ont la bonne forme, mais leur longueur est souvent fausse
+    d'une case : 32 % sont exacts et 66 % à une case près, à 20 salles.
+  - Le temps par plan est multiplié par 1,4 à 2,3.
+- **Pour la suite** : A4 entraîne `v1` avec `--corridors`. L'énergie de B1 ajoute la
+  cohérence entre la longueur d'un couloir et l'espace entre ses salles.
 
 **A4. Dataset et entraînement `v1`** · Sonnet, effort low
 - Objectif : 10 000 graphes × 5 plans (environ 1 h d'Edgar sur 4 threads), puis un
-  entraînement plus long que `v0`.
+  entraînement plus long que `v0`, avec `--corridors` (conclusion de A3).
 - Livrable : `runs/v1`, suivi dans TensorBoard, évalué par le script de A2.
 - Critère de fin : perte de validation stabilisée, résultats ajoutés à
   `resultats_preliminaires.md`.
