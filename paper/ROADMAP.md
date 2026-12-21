@@ -71,7 +71,7 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 | A1 ✅ | Installer LaTeX et compiler `main.tex` | Sonnet | low | A0 |
 | A2 ✅ | Figer le protocole, les jeux de test et les métriques | **Opus** | **high** | A0 |
 | A3 ✅ | Couloirs comme éléments du modèle | Opus | medium | A2 |
-| A4 | Dataset de 10 000 graphes, entraînement `v1` | Sonnet | low | A3 |
+| A4 ✅ | Dataset de 10 000 graphes, entraînement `v1` | Sonnet | low | A3 |
 | A5 | Revue de littérature : troisième domaine, mosaïques, généralisation en longueur | **Opus** | **high** | |
 | C0 | Retrouver le code des mosaïques par graph cuts | **Vous** | | |
 | B1 | Guidage par gradient à l'échantillonnage | Opus | medium | A4 |
@@ -170,6 +170,9 @@ dernier.
 **A4. Dataset et entraînement `v1`** · Sonnet, effort low
 - Objectif : 10 000 graphes × 5 plans (environ 1 h d'Edgar sur 4 threads), puis un
   entraînement plus long que `v0`, avec `--corridors` (conclusion de A3).
+- **Fait** (21 décembre 2026) : 50 000 plans, `v1` à 50 000 pas ; arêtes OK de 64 à 84 %
+  (+11 à +17 points sur `v0c`), validité toujours 0 %, chevauchement en baisse de 10 à
+  20 % seulement. Section 7 de `resultats_preliminaires.md`.
 - Livrable : `runs/v1`, suivi dans TensorBoard, évalué par le script de A2.
 - Critère de fin : perte de validation stabilisée, résultats ajoutés à
   `resultats_preliminaires.md`.

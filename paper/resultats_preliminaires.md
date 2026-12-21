@@ -209,7 +209,30 @@ Figure : `figures/plans_v0c_dev.png`.
   - Le chevauchement résiduel, de l'ordre de la case, est la cible naturelle du
     guidage et du RL. Un modèle qui reproduit Edgar « à une case près » ne suffit pas.
 
-## 7. Notes techniques
+## 7. Dataset de 10 000 graphes, modèle `v1` (étape A4)
+
+10 000 graphes (seeds 200000 à 209999) × 5 plans d'Edgar, soit 50 000 plans ; `v1` est
+entraîné 50 000 pas avec couloirs (156 min sur M1), les autres réglages étant ceux de
+`v0c`. Jeu de développement, 16 plans par graphe.
+
+| Salles | Arêtes OK `v0c` → `v1` | Chevauch. `v0c` → `v1` | Valides | Diversité `v1` |
+|---|---|---|---|---|
+| 20 | 73 % → **84 %** | 0,034 → 0,032 | 0 % | 5,97 |
+| 30 | 70 % → **80 %** | 0,044 → 0,041 | 0 % | 7,04 |
+| 40 | 67 % → **78 %** | 0,053 → 0,046 | 0 % | 7,97 |
+| 50 | 62 % → **75 %** | 0,066 → 0,058 | 0 % | 8,48 |
+| 60 | 60 % → **74 %** | 0,077 → 0,065 | 0 % | 9,62 |
+| 80 | 53 % → **69 %** | 0,113 → 0,094 | 0 % | 10,43 |
+| 100 | 47 % → **64 %** | 0,157 → 0,122 | 0 % | 11,23 |
+
+- Pendant l'entraînement, la validité des plans affichés (graphes de validation de
+  40 salles ou moins) atteint 1,6 %, et 3 % en recalculant les couloirs.
+- Plus de données et de pas apportent 11 à 17 points d'arêtes OK, davantage au-delà de
+  40 salles, mais le chevauchement ne baisse que de 10 à 20 %. Il reste le verrou : le
+  modèle de base seul ne suffit pas, d'où les phases B (guidage) et D (RL).
+- `v1` sert de référence pour la phase B.
+
+## 8. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -260,6 +283,11 @@ uv run python -m dungeonflow.evaluate runs/v0/plans_dev.jsonl runs/v0c/plans_dev
     --graphs protocol/dev_graphs.jsonl --train data/plans_v0.jsonl --out runs/v0c/eval_dev.json
 uv run python -m dungeonflow.plot_sizes runs/v0c/last.pt protocol/dev_graphs.jsonl paper/figures/plans_v0c_dev.png \
     --sizes 20 40 60 100 --per-size 2 --title "v0c (salles et couloirs), graphes de développement"
+
+# Dataset et modèle v1 (A4)
+uv run python -m dungeonflow.make_graphs data/graphs_v1.jsonl --count 10000 --seed 200000
+edgar_gen/bin/Release/net8.0/edgar_gen data/graphs_v1.jsonl data/plans_v1.jsonl 5 5 4
+uv run python -m dungeonflow.train data/plans_v1.jsonl --name v1 --corridors --steps 50000
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la
