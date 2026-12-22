@@ -192,3 +192,33 @@ def test_corridor_checkpoint_roundtrip(tmp_path):
     assert not load_checkpoint(tmp_path / "v0.pt", "cpu").corridors
     loss_fn(m, batch_c(fake_c(1, 10), fake_c(2, 15))).backward()
     assert m.head.weight.grad.abs().sum() > 0
+
+
+def test_energy_terms():
+    """Chevauchement, écart des éléments reliés et taille minimale, en cases."""
+    from dungeonflow.data import LOCKED
+    from dungeonflow.flow import energy
+    # Trois salles 6×6 : 0 et 1 se chevauchent sur 2×6, 2 est reliée à 0 (verrou) à 3 cases.
+    b = torch.tensor([[[0., 0, 6, 6], [4, 0, 6, 6], [-9, 0, 6, 6]]])
+    rel = torch.full((1, 3, 3), 6)
+    rel[0, 0, 2] = rel[0, 2, 0] = LOCKED
+    batch = {"mask": torch.ones(1, 3, dtype=torch.bool), "rel": rel, "types": torch.zeros(1, 3, dtype=torch.long)}
+    assert energy(b, batch).item() == pytest.approx(12 + 9)
+    b[0, 2, 0] = -6  # accolée : plus d'écart
+    assert energy(b, batch).item() == pytest.approx(12)
+    b[0, 1, 0], b[0, 1, 2] = 7, 2  # sans chevauchement, mais trop étroite de 1
+    assert energy(b, batch).item() == pytest.approx(1)
+
+
+def test_energy_corridor_alignment():
+    """Un couloir doit tenir dans le côté de sa salle sur l'axe de sa largeur."""
+    from dungeonflow.data import CORRIDOR, TOKEN_TYPES
+    from dungeonflow.flow import energy
+    # Salle 6×6 centrée en 0 (côté droit en x=3), couloir horizontal 4×1 accolé à droite.
+    b = torch.tensor([[[0., 0, 6, 6], [5, 0, 4, 1]]])
+    rel = torch.tensor([[[0, 1], [1, 0]]])
+    types = torch.tensor([[0, TOKEN_TYPES.index(CORRIDOR)]])
+    batch = {"mask": torch.ones(1, 2, dtype=torch.bool), "rel": rel, "types": types}
+    assert energy(b, batch).item() == pytest.approx(0)
+    b[0, 1, 1] = 2.5  # couloir sur y ∈ [2, 3] : déborde de 1 la zone [−2, 2] permise
+    assert energy(b, batch).item() == pytest.approx(1)

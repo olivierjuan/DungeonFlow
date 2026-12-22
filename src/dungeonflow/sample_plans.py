@@ -37,6 +37,11 @@ def main() -> None:
     p.add_argument("--steps", type=int, default=50)
     p.add_argument("--batch", type=int, default=256)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--guide", type=float, default=0.0, help="poids λ du guidage par gradient (B1)")
+    p.add_argument("--power", type=float, default=1.0, help="λ(t) = guide · t^power")
+    p.add_argument("--margin", type=float, default=0.0, help="marge du chevauchement (cases)")
+    p.add_argument("--clip", type=float, default=0.0, help="déplacement max du guidage par pas (cases)")
+    p.add_argument("--sizes", type=int, nargs="+", help="tailles à générer (défaut : toutes)")
     a = p.parse_args()
     name = "model:" + (a.name or Path(a.checkpoint).parent.name)
     dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
@@ -46,7 +51,8 @@ def main() -> None:
     by_size = defaultdict(list)
     with open(a.graphs) as f:
         for r in map(json.loads, f):
-            by_size[len(r["types"])].append(r)
+            if not a.sizes or len(r["types"]) in a.sizes:
+                by_size[len(r["types"])].append(r)
 
     with open(a.out, "w") as f:
         for n, recs in sorted(by_size.items()):
@@ -58,7 +64,7 @@ def main() -> None:
                 batch = collate([(np.zeros((len(cache[r["graph_id"]][0]), 4), np.float32), *cache[r["graph_id"]])
                                  for r, _ in chunk])
                 t0 = time.perf_counter()
-                out = denormalize(sample(model, {k: v.to(dev) for k, v in batch.items()}, a.steps))
+                out = denormalize(sample(model, {k: v.to(dev) for k, v in batch.items()}, a.steps, a.guide, a.power, a.margin, a.clip))
                 _sync(dev)
                 per_plan = (time.perf_counter() - t0) / len(chunk)
                 for (r, k), b in zip(chunk, out.cpu().numpy()):
@@ -69,7 +75,8 @@ def main() -> None:
                     rec["rooms"] = corner[:n]
                     rec["corridors"] = corner[n:] if model.corridors else None
                     rec |= {"source": name, "sample": k, "seconds": per_plan,
-                            "error": None, "steps": a.steps, "sample_seed": a.seed}
+                            "error": None, "steps": a.steps, "sample_seed": a.seed,
+                            "guide": a.guide, "power": a.power, "margin": a.margin, "clip": a.clip}
                     f.write(json.dumps(rec) + "\n")
             print(f"{n:4d} salles : {len(jobs)} plans en {time.perf_counter() - start:.1f} s", flush=True)
 

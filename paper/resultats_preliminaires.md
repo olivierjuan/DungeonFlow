@@ -232,7 +232,67 @@ entraîné 50 000 pas avec couloirs (156 min sur M1), les autres réglages étan
   modèle de base seul ne suffit pas, d'où les phases B (guidage) et D (RL).
 - `v1` sert de référence pour la phase B.
 
-## 8. Notes techniques
+## 8. Guidage par gradient (étape B1)
+
+À chaque pas d'Euler, la vitesse est corrigée par le gradient d'une énergie évaluée sur
+le plan final estimé x̂₁ = x + (1 − t)·v, sans rétropropagation à travers le modèle
+(`flow.energy`, `sample(..., guide, power, margin, clip)`). Le déplacement imposé vaut
+−λ·t^p·∇E, en cases. L'énergie, en cases, a six termes :
+- chevauchement de toutes les paires, élargi de `margin` pour les paires non reliées ;
+- écart entre éléments reliés ;
+- alignement : un couloir tient dans le côté de sa salle, sur l'axe de sa largeur, à
+  une case des angles ;
+- taille minimale des salles ;
+- forme des couloirs : largeur 1, longueur ≥ 1.
+
+**Mise au point** (jeu de développement, 20, 40 et 60 salles, 4 plans par graphe) :
+- Un guidage uniforme (p = 1) échange les arêtes contre le chevauchement : à λ = 10,
+  « arêtes OK » passe de 83 % à 63 % à 20 salles.
+- Trois défauts de la première énergie ont été trouvés en la minimisant directement :
+  - sans marge, des chevauchements d'une fraction de case réapparaissent à
+    l'accrochage ;
+  - l'alignement pris sur l'axe le plus favorable laissait un couloir court « tenir »
+    par sa longueur ;
+  - sans terme de forme, les couloirs s'aplatissent à largeur nulle pour ne plus rien
+    chevaucher.
+- Concentrer le guidage en fin d'intégration est décisif : p = 8 vaut mieux que p = 1.
+  Au-delà de λ ≈ 30, Euler diverge ; borner le déplacement par pas ne fait pas mieux.
+- Configuration retenue : λ = 10, p = 8, marge 0,25 case, sans borne. Coût : +25 à
+  +45 % de temps.
+
+**Jeu de test** (16 plans par graphe ; Edgar dans la section 5) :
+
+| Salles | Valides `v1` / guidé | Sans chevauch. `v1` / guidé | Arêtes OK `v1` / guidé | Chevauch. `v1` / guidé | Diversité `v1` / guidé |
+|---|---|---|---|---|---|
+| 20 | 0 % / 0 % | 4 % / **68 %** | 83 % / 81 % | 0,031 / 0,001 | 6,07 / 6,04 |
+| 30 | 0 % / 0 % | 0 % / **47 %** | 81 % / 80 % | 0,036 / 0,002 | 7,36 / 7,33 |
+| 40 | 0 % / 0 % | 0 % / **28 %** | 78 % / 77 % | 0,045 / 0,002 | 7,93 / 7,88 |
+| 50 | 0 % / 0 % | 0 % / 16 % | 76 % / 76 % | 0,054 / 0,002 | 8,91 / 8,86 |
+| 60 | 0 % / 0 % | 0 % / 7 % | 74 % / 73 % | 0,065 / 0,003 | 9,46 / 9,40 |
+| 80 | 0 % / 0 % | 0 % / 1 % | 69 % / 70 % | 0,090 / 0,005 | 10,63 / 10,49 |
+| 100 | 0 % / 0 % | 0 % / 0 % | 64 % / 65 % | 0,128 / 0,008 | 11,01 / 10,78 |
+
+### Lecture
+
+- **Le guidage corrige le chevauchement, pas la structure.** Le chevauchement est divisé
+  par 15 à 30 et les plans sans chevauchement passent de 4 % à 68 % à 20 salles, sans
+  perte de diversité. Mais « arêtes OK » ne bouge pas.
+- **La validité reste nulle**, même en pass@16. Avec environ 25 arêtes par graphe à
+  20 salles et 81 % d'arêtes réalisables, il est improbable qu'un plan les ait toutes.
+  Les arêtes manquantes sont surtout des salles reliées qui ne se font pas assez face,
+  ou qui sont placées en diagonale. Un gradient local ne déplace pas une salle d'un côté
+  de sa voisine à l'autre.
+- **Minimiser l'énergie seule ne suffit pas non plus.** Une descente directe (Adam) sur
+  les plans de `v1` à 20 salles reste bloquée vers E ≈ 2,6. Avec en plus l'arrondi des
+  tailles avant une descente sur les positions, elle n'atteint que 24 plans valides sur
+  320. C'est une réparation, à rapporter à part selon le protocole.
+- **Pour la suite** : cette configuration est la référence que B2, B3 et le RL doivent
+  battre. La récompense doit porter sur la structure, c'est-à-dire la part d'arêtes
+  réalisables et la validité, et pas seulement sur le chevauchement que le guidage règle
+  déjà. Les tailles entières sont un point à traiter : soit une sortie discrète, soit un
+  terme d'intégralité en fin d'intégration.
+
+## 9. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -288,6 +348,11 @@ uv run python -m dungeonflow.plot_sizes runs/v0c/last.pt protocol/dev_graphs.jso
 uv run python -m dungeonflow.make_graphs data/graphs_v1.jsonl --count 10000 --seed 200000
 edgar_gen/bin/Release/net8.0/edgar_gen data/graphs_v1.jsonl data/plans_v1.jsonl 5 5 4
 uv run python -m dungeonflow.train data/plans_v1.jsonl --name v1 --corridors --steps 50000
+# Guidage par gradient (B1)
+uv run python -m dungeonflow.sample_plans runs/v1/last.pt runs/b1/plans_test.jsonl \
+    --guide 10 --power 8 --margin 0.25 --name "v1+guidage"
+uv run python -m dungeonflow.evaluate protocol/edgar_60s.jsonl runs/v1/plans_test.jsonl runs/b1/plans_test.jsonl \
+    --out runs/b1/eval_test.json
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la
