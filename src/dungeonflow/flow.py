@@ -22,10 +22,10 @@ def loss_fn(model, batch: dict[str, torch.Tensor]) -> torch.Tensor:
 
 
 def energy(b: torch.Tensor, batch: dict[str, torch.Tensor], locked: int = LOCKED,
-           margin: float = 0.0) -> torch.Tensor:
+           margin: float = 0.0, parts: bool = False):
     """Énergie d'un plan, en cases, par plan du lot : (B,).
 
-    `b` : boîtes centrées en cases (B, n, 4). Six termes :
+    `b` : boîtes centrées en cases (B, n, 4). Cinq termes :
     - chevauchement : aire d'intersection de chaque paire d'éléments (salles et couloirs).
       Les paires non reliées sont élargies de `margin` cases de chaque côté, pour que
       l'arrondi à la grille ne recrée pas de chevauchement ;
@@ -38,6 +38,8 @@ def energy(b: torch.Tensor, batch: dict[str, torch.Tensor], locked: int = LOCKED
       favorable ;
     - taille : carré du manque sous MIN_SIDE pour chaque côté de salle ;
     - forme : un couloir a la largeur DOOR et une longueur d'au moins 1.
+
+    Avec `parts`, renvoie le dictionnaire des six termes au lieu de leur somme.
     """
     mask, rel = batch["mask"], batch["rel"]
     pair = (mask[:, :, None] & mask[:, None, :]).triu(1)
@@ -71,7 +73,8 @@ def energy(b: torch.Tensor, batch: dict[str, torch.Tensor], locked: int = LOCKED
     # s'aplatit à largeur nulle pour ne plus rien chevaucher.
     shape = (((s.min(-1).values - DOOR) ** 2 + (1 - s.max(-1).values).clamp(min=0) ** 2)
              * (mask & corr)).sum(1)
-    return overlap + gap + align + small + shape
+    terms = {"chevauchement": overlap, "ecart": gap, "alignement": align, "taille": small, "forme": shape}
+    return terms if parts else sum(terms.values())
 
 
 _SCALE = torch.tensor([POS_SCALE, POS_SCALE, SIZE_SCALE, SIZE_SCALE])

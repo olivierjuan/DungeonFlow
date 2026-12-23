@@ -76,7 +76,7 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 | C0 | Retrouver le code des mosaïques par graph cuts | **Vous** | | |
 | B1 ✅ | Guidage par gradient à l'échantillonnage | Opus | medium | A4 |
 | B2 | Réentraînement sur les meilleurs plans filtrés | Sonnet | medium | A4 |
-| B3 | Affinage dérivable (type DRaFT) | **Opus** | **high** | A4 |
+| B3 ✅ | Affinage dérivable (type DRaFT) | **Opus** | **high** | A4 |
 | B4 | Flow-GRPO avec apprentissage progressif en taille | **Opus** | **high** | B1 |
 | B5 | Évaluation complète des donjons, pass@k, figures | Sonnet, puis Opus pour l'analyse | medium | B1 à B4 |
 | G1 | **Point de décision** : le RL apporte-t-il quelque chose ? | **Vous**, avec Opus | | B5 |
@@ -204,13 +204,15 @@ dernier.
 - Livrable : option dans `flow.py`, balayage du poids `λ(t)`, résultats par taille.
 - Critère de fin : la meilleure configuration est mesurée de 20 à 100 salles. C'est la
   référence que le RL doit battre.
-- **Fait** (22 décembre 2026) : `flow.energy` (six termes) et options `--guide`,
+- **Fait** (22 décembre 2026) : `flow.energy` (cinq termes) et options `--guide`,
   `--power`, `--margin` et `--clip` de `sample_plans`. Configuration retenue : λ = 10,
   p = 8, marge 0,25.
 - **Constat** (jeu de test, section 8 de `resultats_preliminaires.md`) :
   - Le chevauchement est divisé par 15 à 30, et 68 % des plans sont sans chevauchement à
     20 salles, contre 4 %.
-  - « Arêtes OK » est inchangé, entre 81 % et 65 %, et la validité reste à 0 %.
+  - « Arêtes OK » est inchangé, entre 81 % et 65 %. La validité est nulle avec les
+    couloirs générés. Avec les couloirs recalculés, elle vaut 4 % à 20 salles
+    (pass@16 : 42 %), puis 0 %.
   - Le guidage règle le local, pas la structure. La récompense du RL doit donc viser les
     arêtes et la validité.
 
@@ -224,6 +226,20 @@ dernier.
   l'échantillonneur, comme DRaFT-K, avec une pénalité KL.
 - Critère de fin : résultats par taille. C'est la réponse à l'objection « la récompense
   est dérivable, pourquoi GRPO ? ».
+- **Fait** (23 décembre 2026) : `dungeonflow.draft`. Gradient à travers les 10
+  derniers pas, poids de structure 30, intégralité des tailles, pénalité d'écart de
+  vitesse à `v1`, 1 500 pas en environ 35 min.
+- **Constat** (jeu de test, section 9 de `resultats_preliminaires.md`), avec les
+  couloirs recalculés :
+  - Valides : 41 % à 20 salles (pass@16 : 100 %), 22 % à 30, 6 % à 40, 0 % à partir de
+    60.
+  - « Arêtes OK » de 97 % à 86 % de 20 à 100 salles, diversité intacte.
+  - Les couloirs générés ne passent presque jamais.
+  - Le guidage de B1 ajouté au modèle affiné dégrade le résultat.
+- **Pour B4** :
+  - récompense non dérivable : la validité après accrochage ;
+  - apprentissage progressif en taille ;
+  - couloirs déduits des salles, ou longueur discrète.
 
 **B4. Flow-GRPO** · Opus, effort high
 - Objectif : conversion de l'EDO en EDS, probabilités des transitions gaussiennes,

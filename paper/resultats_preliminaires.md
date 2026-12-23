@@ -237,7 +237,7 @@ entraîné 50 000 pas avec couloirs (156 min sur M1), les autres réglages étan
 À chaque pas d'Euler, la vitesse est corrigée par le gradient d'une énergie évaluée sur
 le plan final estimé x̂₁ = x + (1 − t)·v, sans rétropropagation à travers le modèle
 (`flow.energy`, `sample(..., guide, power, margin, clip)`). Le déplacement imposé vaut
-−λ·t^p·∇E, en cases. L'énergie, en cases, a six termes :
+−λ·t^p·∇E, en cases. L'énergie, en cases, a cinq termes :
 - chevauchement de toutes les paires, élargi de `margin` pour les paires non reliées ;
 - écart entre éléments reliés ;
 - alignement : un couloir tient dans le côté de sa salle, sur l'axe de sa largeur, à
@@ -277,8 +277,11 @@ le plan final estimé x̂₁ = x + (1 − t)·v, sans rétropropagation à trave
 - **Le guidage corrige le chevauchement, pas la structure.** Le chevauchement est divisé
   par 15 à 30 et les plans sans chevauchement passent de 4 % à 68 % à 20 salles, sans
   perte de diversité. Mais « arêtes OK » ne bouge pas.
-- **La validité reste nulle**, même en pass@16. Avec environ 25 arêtes par graphe à
-  20 salles et 81 % d'arêtes réalisables, il est improbable qu'un plan les ait toutes.
+- **La validité reste nulle avec les couloirs générés**, même en pass@16. Avec les
+  couloirs recalculés à partir des salles, elle atteint 4 % à 20 salles (pass@16 :
+  42 %), et 0 % au-delà. (Correctif du 23 décembre : la première version de cette
+  section omettait ce mode.) Avec environ 25 arêtes par graphe à 20 salles et 81 %
+  d'arêtes réalisables, il est improbable qu'un plan les ait toutes.
   Les arêtes manquantes sont surtout des salles reliées qui ne se font pas assez face,
   ou qui sont placées en diagonale. Un gradient local ne déplace pas une salle d'un côté
   de sa voisine à l'autre.
@@ -292,7 +295,72 @@ le plan final estimé x̂₁ = x + (1 − t)·v, sans rétropropagation à trave
   déjà. Les tailles entières sont un point à traiter : soit une sortie discrète, soit un
   terme d'intégralité en fin d'intégration.
 
-## 9. Notes techniques
+## 9. Affinage dérivable (étape B3)
+
+`dungeonflow.draft`, à la DRaFT-K :
+- **Génération :** des plans sont générés en 50 pas d'Euler ; les k = 10 derniers pas
+  gardent le graphe de calcul.
+- **Récompense :** −énergie par élément, rétropropagée jusqu'aux poids. Les poids sont
+  de 1 pour le chevauchement (marge 0,25), 30 pour l'écart et l'alignement, et 1 pour
+  l'intégralité des tailles, sin²(π·s).
+- **Pénalité :** l'écart quadratique de vitesse au modèle `v1` figé, le long des k pas,
+  analogue d'une KL entre chemins.
+- **Réglages :** Adam, lr 1e-5, lots de 32 graphes d'entraînement (10 à 40 salles),
+  1 500 pas.
+
+**Mise au point** (300 pas ; 64 graphes de validation de 40 salles ou moins ; « valides »
+avec couloirs recalculés) :
+- **Poids égaux :** en 20 pas, « arêtes OK » baisse de 81 % à 75 %. Le chevauchement
+  vaut 2,2 par élément, contre 0,07 pour l'écart et 0,13 pour l'alignement :
+  l'affinage sacrifie la structure pour le chevauchement.
+- **Poids de structure 10 :** arêtes OK 91 %, valides 19 %.
+- **Poids de structure 30 :** arêtes OK 94 %, valides 27 %. C'est la configuration
+  retenue.
+- **Gradient à travers les 50 pas :** arêtes OK 92 % et valides 17 %. Il s'éloigne plus
+  du modèle de départ (perte de flow matching 0,84 contre 0,75), et il est beaucoup plus
+  lent. Remonter jusqu'au début de la trajectoire n'aide pas.
+
+**Jeu de test** (16 plans par graphe ; « valides » avec couloirs recalculés, les
+couloirs générés ne passant presque jamais) :
+
+| Salles | Edgar 60 s : valides | `v1` + guidage : valides / pass@16 | `v1` + DRaFT : valides / pass@4 / pass@16 | `v1` + DRaFT : arêtes OK | `v1` + DRaFT : sans chevauch. | Diversité `v1` / DRaFT |
+|---|---|---|---|---|---|---|
+| 20 | 100 % | 4 % / 42 % | **41 % / 83 % / 100 %** | 97 % | 50 % | 6,07 / 5,98 |
+| 30 | 100 % | 0 % / 0 % | **22 % / 61 % / 94 %** | 97 % | 28 % | 7,36 / 7,32 |
+| 40 | 98 % | 0 % / 0 % | **6 % / 23 % / 60 %** | 95 % | 10 % | 7,93 / 7,86 |
+| 50 | 95 % | 0 % / 0 % | 1 % / 4 % / 16 % | 95 % | 2 % | 8,91 / 8,91 |
+| 60 | 79 % | 0 % / 0 % | 0 % | 93 % | 0 % | 9,46 / 9,36 |
+| 80 | 47 % | 0 % / 0 % | 0 % | 90 % | 0 % | 10,63 / 10,63 |
+| 100 | 32 % | 0 % / 0 % | 0 % | 86 % | 0 % | 11,01 / 11,01 |
+
+Temps par plan : identique à `v1`, de 20 ms à 20 salles à 316 ms à 100 salles.
+Ajouter le guidage de B1 au modèle affiné **dégrade** le résultat. Le chevauchement
+baisse, mais les arêtes OK tombent de 97 % à 90 %, et les plans valides de 41 % à 15 %
+à 20 salles.
+
+### Lecture
+
+- **Premier résultat positif de l'affinage.** Le gradient à travers l'échantillonneur
+  corrige la structure, ce que le guidage ne faisait pas. « Arêtes OK » passe de 83 % à
+  97 % à 20 salles, et de 64 % à 86 % à 100 salles, bien au-delà des tailles
+  d'affinage. Les plans valides passent de 0 % à 41 % à 20 salles, et pass@16 atteint
+  100 %, sans perte de diversité.
+- **Le verrou restant est le chevauchement, aux grandes tailles.** Les arêtes tiennent
+  à 86-95 % au-delà de 40 salles, mais presque aucun plan n'est sans chevauchement. La
+  validité stricte retombe donc à 0 % à partir de 60 salles. C'est exactement le
+  terrain d'un apprentissage progressif en taille (B4).
+- **Les couloirs générés ne sont presque jamais exacts** : pass@16 de 2 % à 20 salles,
+  malgré le terme d'intégralité. La sortie continue suivie d'un arrondi est mal
+  adaptée à des longueurs qui doivent égaler un espace au cas près. Deux pistes : des
+  couloirs déduits des salles, comme ici, ou une sortie discrète de longueur.
+- **Guidage et affinage ne se cumulent pas.** Le guidage pousse vers le minimum de
+  l'énergie brute, où le chevauchement domine. Il défait l'équilibre structure /
+  chevauchement que l'affinage a appris avec des poids différents.
+- **Réponse à l'objection « la récompense est dérivable, pourquoi GRPO ? »** : DRaFT
+  suffit dans la plage d'entraînement, mais il ne voit ni la validité après accrochage,
+  ni les grandes tailles. B4 doit montrer un gain sur ces deux points.
+
+## 10. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -353,6 +421,12 @@ uv run python -m dungeonflow.sample_plans runs/v1/last.pt runs/b1/plans_test.jso
     --guide 10 --power 8 --margin 0.25 --name "v1+guidage"
 uv run python -m dungeonflow.evaluate protocol/edgar_60s.jsonl runs/v1/plans_test.jsonl runs/b1/plans_test.jsonl \
     --out runs/b1/eval_test.json
+# Affinage dérivable (B3)
+uv run python -m dungeonflow.draft runs/v1/last.pt data/plans_v1.jsonl --name b3 --steps 1500 \
+    --w-structure 30 --w-integer 1 --eval-every 250
+uv run python -m dungeonflow.sample_plans runs/b3/last.pt runs/b3/plans_test.jsonl --name "v1+DRaFT"
+uv run python -m dungeonflow.evaluate runs/v1/plans_test.jsonl runs/b1/plans_test.jsonl runs/b3/plans_test.jsonl \
+    --out runs/b3/eval_test.json
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la
