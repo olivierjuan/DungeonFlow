@@ -75,7 +75,7 @@ def evaluate(model, val_batches, shown, shown_batch, writer, step, dev) -> dict[
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("data")
+    p.add_argument("data", nargs="+", help="un ou plusieurs fichiers de plans")
     p.add_argument("--name", default=time.strftime("%Y%m%d-%H%M%S"))
     p.add_argument("--steps", type=int, default=20000)
     p.add_argument("--batch", type=int, default=128)
@@ -85,13 +85,17 @@ def main() -> None:
     p.add_argument("--eval-every", type=int, default=500)
     p.add_argument("--corridors", action=argparse.BooleanOptionalAction, default=False,
                    help="couloirs comme éléments du plan (graphe subdivisé)")
+    p.add_argument("--init", help="checkpoint de départ (affinage) ; impose dim, depth et corridors")
     p.add_argument("--fp16", action=argparse.BooleanOptionalAction, default=False,
                    help="calcul en demi-précision (autocast float16) ; aucun gain mesuré sur M1")
     a = p.parse_args()
     torch.manual_seed(0)
     dev = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
 
-    train, test = split_by_graph(load(a.data))
+    if a.init:
+        base = torch.load(a.init, map_location="cpu")["args"]
+        a.dim, a.depth, a.corridors = base["dim"], base["depth"], base.get("corridors", False)
+    train, test = split_by_graph([r for path in a.data for r in load(path)])
     if a.corridors:  # plans sans couloirs : anciens fichiers d'Edgar
         train, test = ([r for r in rs if r.get("corridors")] for rs in (train, test))
     if len(train) < a.batch:
@@ -114,6 +118,8 @@ def main() -> None:
     print(f"{len(train)} plans d'entraînement, {len(test)} de test, sur {dev} -> {run}")
 
     model = VelocityField(a.dim, a.depth, corridors=a.corridors).to(dev)
+    if a.init:
+        model.load_state_dict(torch.load(a.init, map_location=dev)["model"])
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps,
         # Au moins 2 pas de montée, sinon OneCycleLR divise par zéro sur les petits essais.

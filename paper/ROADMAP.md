@@ -75,7 +75,7 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 | A5 | Revue de littérature : troisième domaine, mosaïques, généralisation en longueur | **Opus** | **high** | |
 | C0 | Retrouver le code des mosaïques par graph cuts | **Vous** | | |
 | B1 ✅ | Guidage par gradient à l'échantillonnage | Opus | medium | A4 |
-| B2 | Réentraînement sur les meilleurs plans filtrés | Sonnet | medium | A4 |
+| B2 ✅ | Réentraînement sur les meilleurs plans filtrés | Sonnet | medium | A4 |
 | B3 ✅ | Affinage dérivable (type DRaFT) | **Opus** | **high** | A4 |
 | B4 | Flow-GRPO avec apprentissage progressif en taille | **Opus** | **high** | B1 |
 | B5 | Évaluation complète des donjons, pass@k, figures | Sonnet, puis Opus pour l'analyse | medium | B1 à B4 |
@@ -220,6 +220,15 @@ dernier.
 - Objectif : générer, garder les meilleurs plans selon la récompense, réentraîner, à
   plusieurs tailles.
 - Critère de fin : résultats par taille, au même format que B1.
+- **Fait** (24 décembre 2026) : `filter_plans.py` et `train.py --init`. Deux tours sur
+  3 600 graphes de 10 à 60 salles, 16 plans générés, 2 gardés par graphe.
+- **Constat** (jeu de test, section 10 de `resultats_preliminaires.md`) :
+  - Seul gain : pass@16 de 4 % à 20 % à 20 salles. Rien au-delà, et une dégradation à
+    100 salles (arêtes OK de 64 % à 57 %).
+  - Le filtre n'amorce que là où des plans valides existent déjà.
+  - DRaFT (B3) domine nettement.
+  - Pour B4 : partir du modèle DRaFT, avec une récompense graduée ou un apprentissage
+    progressif.
 
 **B3. Affinage dérivable** · Opus, effort high
 - Objectif : rétropropager la récompense dérivable à travers les derniers pas de

@@ -360,7 +360,58 @@ baisse, mais les arêtes OK tombent de 97 % à 90 %, et les plans valides de 41 
   suffit dans la plage d'entraînement, mais il ne voit ni la validité après accrochage,
   ni les grandes tailles. B4 doit montrer un gain sur ces deux points.
 
-## 10. Notes techniques
+## 10. Réentraînement filtré (étape B2)
+
+- **Données :** 3 600 graphes neufs (seeds 300000 et 310000), 600 par taille de 10 à
+  40 salles et 300 à 50 et 60 salles, donc au-delà des tailles d'Edgar.
+- **Un tour :**
+  - le modèle génère 16 plans par graphe ;
+  - `filter_plans` garde les 2 meilleurs, classés par validité (couloirs recalculés),
+    puis arêtes réalisables, puis −chevauchement, accrochés à la grille ;
+  - on réentraîne en flow matching sur ces seuls 7 200 plans, 3 000 pas, lr 1e-4, en
+    partant du modèle précédent (`train.py --init`).
+- Deux tours ont été faits : `v1` → `b2_r1` → `b2_r2`.
+
+**Ce que le filtre trouve** (tour 1, plans de `v1`) :
+
+| Salles | 10 | 15 | 20 | 30 | 40 | 50 | 60 |
+|---|---|---|---|---|---|---|---|
+| Valides parmi les générés | 16,5 % | 4,1 % | 0,5 % | 0 % | 0 % | 0 % | 0 % |
+| Valides parmi les gardés | 83 % | 31 % | 4,2 % | 0,2 % | 0 % | 0 % | 0 % |
+| Arêtes OK des gardés | 99,7 % | 98,4 % | 95,5 % | 91,6 % | 88,5 % | 85,9 % | 83,4 % |
+
+Au tour 2, avec `b2_r1`, les plans valides générés passent à 6,1 % à 15 salles et
+0,9 % à 20 salles.
+
+**Jeu de test** (16 plans par graphe ; couloirs recalculés) :
+
+| Salles | `v1` : valides / pass@16 | Filtré ×1 | Filtré ×2 | DRaFT (B3) | Arêtes OK `v1` / ×2 / DRaFT |
+|---|---|---|---|---|---|
+| 20 | 0 % / 4 % | 0 % / 6 % | 1 % / 20 % | **41 % / 100 %** | 83 / 86 / 97 % |
+| 30 | 0 % / 0 % | 0 % / 0 % | 0 % / 0 % | **22 % / 94 %** | 81 / 82 / 97 % |
+| 40 | 0 % / 0 % | 0 % / 0 % | 0 % / 0 % | **6 % / 60 %** | 78 / 78 / 95 % |
+| 60 | 0 % / 0 % | 0 % / 0 % | 0 % / 0 % | 0 % | 74 / 71 / 93 % |
+| 100 | 0 % / 0 % | 0 % / 0 % | 0 % / 0 % | 0 % | 64 / 57 / 86 % |
+
+### Lecture
+
+- **Le réentraînement filtré n'amorce que là où le modèle réussit déjà.** Des plans
+  valides n'existent parmi les générés qu'à 10 et 15 salles, un peu à 20. Le gain s'y
+  limite : pass@16 de 4 % à 20 % à 20 salles, et rien au-delà. La validation pendant
+  l'entraînement (30 à 40 % de valides) était trompeuse : elle est dominée par les
+  graphes de 10 et 15 salles.
+- **Aux grandes tailles, il dégrade.** À 50 et 60 salles, les plans gardés sont les
+  « moins mauvais », pas des plans corrects. Les apprendre fait baisser « arêtes OK »
+  de 64 % à 57 % à 100 salles et augmente le chevauchement.
+- **DRaFT domine nettement à coût comparable**, environ 35 min contre environ 1 h par
+  tour. La différence tient au signal : un gradient dense sur chaque arête et chaque
+  chevauchement, au lieu d'une sélection parmi 16 tirages.
+- **Pour B4** : le signal binaire de validité est nul aux tailles où l'on veut
+  progresser. Les avantages de GRPO seront donc nuls sans récompense graduée, ou sans
+  apprentissage progressif commençant là où des plans valides existent. Il faut partir
+  du modèle DRaFT, qui en produit jusqu'à 40-50 salles.
+
+## 11. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -427,6 +478,13 @@ uv run python -m dungeonflow.draft runs/v1/last.pt data/plans_v1.jsonl --name b3
 uv run python -m dungeonflow.sample_plans runs/b3/last.pt runs/b3/plans_test.jsonl --name "v1+DRaFT"
 uv run python -m dungeonflow.evaluate runs/v1/plans_test.jsonl runs/b1/plans_test.jsonl runs/b3/plans_test.jsonl \
     --out runs/b3/eval_test.json
+# Réentraînement filtré (B2), un tour ; le second part de runs/b2_r1/last.pt
+uv run python -m dungeonflow.make_graphs runs/b2/g_small.jsonl --count 3000 --seed 300000
+uv run python -m dungeonflow.make_graphs runs/b2/g_large.jsonl --count 600 --sizes 50 60 --seed 310000
+#   (concaténés dans runs/b2/graphs.jsonl, avec graph_id = seed)
+uv run python -m dungeonflow.sample_plans runs/v1/last.pt runs/b2/r1_samples.jsonl --graphs runs/b2/graphs.jsonl
+uv run python -m dungeonflow.filter_plans runs/b2/r1_samples.jsonl runs/b2/r1_kept.jsonl --keep 2
+uv run python -m dungeonflow.train runs/b2/r1_kept.jsonl --init runs/v1/last.pt --name b2_r1 --steps 3000 --lr 1e-4
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la
