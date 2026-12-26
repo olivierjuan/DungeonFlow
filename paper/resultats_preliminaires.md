@@ -411,7 +411,84 @@ Au tour 2, avec `b2_r1`, les plans valides générés passent à 6,1 % à 15 sal
   apprentissage progressif commençant là où des plans valides existent. Il faut partir
   du modèle DRaFT, qui en produit jusqu'à 40-50 salles.
 
-## 11. Notes techniques
+## 11. Flow-GRPO (étape B4)
+
+- **Méthode** (`dungeonflow.grpo`) :
+  - l'EDO est convertie en EDS de mêmes marginales, avec la dérive v − g²/2·(x − s·v)/(1 − s) et g² = a²(1 − s)/s ;
+  - les transitions gaussiennes donnent la log-probabilité, moyennée par coordonnée ;
+  - 8 plans par graphe forment un groupe, les avantages sont normalisés dans le groupe ;
+  - ratio écrêté (PPO, 1e-3) et pénalité KL ‖μθ − μref‖²/2σ² ;
+  - entraînement sur 10 pas tirés parmi les 50, jusqu'à s = 0,8.
+- **Récompense, non dérivable** : validité après accrochage (couloirs recalculés),
+  arêtes réalisables, −10 × chevauchement, et une part graduée de **salles libres**
+  (salles sans aucun chevauchement, poids 2).
+- **Tests** (`tests/test_grpo.py`) : l'EDS avec a = 0 redonne Euler, et les marginales
+  sont préservées pour a de 0 à 1,2 sur une vitesse gaussienne exacte.
+- **Problème jouet** (`grpo_toy.py`) : 8 gaussiennes en anneau, récompense 0/1 sur 3
+  modes. La masse sur les modes récompensés passe de 35 % à 99,5 %, et les 3 modes
+  restent présents (24 %, 58 %, 18 %).
+- **Donjons, run final** : départ de `v1`, apprentissage progressif de 20 à 100 salles
+  par pas de 10, avec 60 itérations par taille. Chaque itération tire une taille déjà
+  vue dans la fenêtre [S − 20, S]. 16 graphes × 8 plans, lr 3e-5, environ 3 h 20.
+
+![Flow-GRPO sur le problème jouet](figures/grpo_jouet.png)
+
+**Diagnostics** (avant le run final) :
+
+- **Départ du modèle DRaFT, à 40 salles** : la récompense baisse pour tous les lr
+  testés (1e-4 à 1e-3), même avec max_s = 0,8 et 16 graphes.
+- **Ce n'est pas un problème de signal.**
+  - La variance intra-groupe vient bien du bruit de trajectoire : écart-type 0,32 avec
+    x₀ partagé, contre 0,24 avec x₀ indépendants.
+  - Test directionnel (pas fixe le long du gradient normalisé, nombres aléatoires
+    communs) : + −0,007 ; − −0,059 ; avantages permutés −0,18. La direction est la
+    bonne, mais tout pas dégrade : le modèle DRaFT est dans un optimum local de cette
+    récompense. À 60 salles, aucun signal.
+- **Départ de `v1`, à 50 salles, avec la récompense graduée** : signal net. Le pas
+  dans le sens du gradient donne +0,11 / +0,24, le sens opposé −0,15 / −0,41, et les
+  avantages permutés +0,05 / +0,08.
+- **Qualité de l'EDS** : 20 pas avec a = 0,7 détruisent les plans (arêtes OK de 96 %
+  à 62 %), alors que 50 pas avec a = 0,3 conservent 95 %.
+
+**Jeu de test** (16 plans par graphe ; « valides » et pass@16 avec couloirs
+recalculés ; `@30` désigne le checkpoint pris après l'étape à 30 salles) :
+
+| Salles | Valides / pass@16 : `v1`, GRPO@30, GRPO, DRaFT | Sans chevauchement : `v1` / GRPO / DRaFT | Arêtes OK : `v1` / GRPO / DRaFT | Chevauchement : `v1` / GRPO / DRaFT |
+|---|---|---|---|---|
+| 20 | 0/4 · 3/30 · 2/34 · **41/100** % | 4 / 42 / 50 % | 83 / 85 / 97 % | 0,031 / 0,008 / 0,006 |
+| 30 | 0/0 · 0/6 · 0/0 · **22/94** % | 0 / 19 / 28 % | 81 / 82 / 97 % | 0,036 / 0,010 / 0,007 |
+| 40 | 0/0 · 0/0 · 0/0 · **6/60** % | 0 / 5 / 10 % | 78 / 79 / 95 % | 0,045 / 0,014 / 0,013 |
+| 60 | 0 % partout | 0 / 0 / 0 % | 74 / 75 / 93 % | 0,065 / 0,025 / 0,024 |
+| 100 | 0 % partout | 0 / 0 / 0 % | 64 / 68 / 86 % | 0,128 / 0,064 / 0,069 |
+
+La diversité augmente légèrement avec GRPO : 12,1 contre 11,0 à 100 salles.
+
+### Lecture
+
+- **GRPO apprend ce que la récompense graduée mesure.**
+  - Le chevauchement est divisé par 2 à 4 à toutes les tailles, jusqu'à 100 salles. À
+    partir de 40 salles, il égale celui de DRaFT.
+  - Sans contournement visible : arêtes OK légèrement en hausse, diversité en hausse,
+    KL faible.
+- **Il ne débloque pas la validité.**
+  - pass@16 passe de 4 % à 34 % à 20 salles, à peu près le niveau du réentraînement
+    filtré (20 %).
+  - DRaFT reste loin devant : 41 % de valides et pass@16 de 100 %.
+  - L'écart vient des arêtes : GRPO ne déplace presque pas « arêtes OK » (+2 à
+    +4 points), car la récompense de validité est nulle presque partout.
+- **Partir du modèle DRaFT ne marche pas** : sa récompense est localement maximale,
+  et GRPO ne trouve pas de direction d'amélioration.
+- **Coût** : environ 3 h 20 contre environ 35 min pour DRaFT. Le signal GRPO est
+  un scalaire par plan, contre un gradient dense pour DRaFT.
+- **Pour G1** :
+  - sur ces récompenses, le RL sans gradient ne bat ni le gradient direct (DRaFT), ni
+    le guidage seul pour le chevauchement ;
+  - son seul avantage reste théorique : l'accès à des récompenses non dérivables ;
+  - pour que cet argument porte, il faudrait une récompense non dérivable qui ne soit
+    pas une version durcie des termes dérivables. La jouabilité ou un critère de
+    gameplay en serait une.
+
+## 12. Notes techniques
 
 - **Gradient d'embedding lent sur MPS.** Avec `nn.Embedding` pour le biais de relation,
   un pas passait de 119 à 300 ms dès que les gradients devenaient non nuls : son gradient
@@ -485,6 +562,13 @@ uv run python -m dungeonflow.make_graphs runs/b2/g_large.jsonl --count 600 --siz
 uv run python -m dungeonflow.sample_plans runs/v1/last.pt runs/b2/r1_samples.jsonl --graphs runs/b2/graphs.jsonl
 uv run python -m dungeonflow.filter_plans runs/b2/r1_samples.jsonl runs/b2/r1_kept.jsonl --keep 2
 uv run python -m dungeonflow.train runs/b2/r1_kept.jsonl --init runs/v1/last.pt --name b2_r1 --steps 3000 --lr 1e-4
+# Flow-GRPO (B4) : problème jouet, puis apprentissage progressif depuis v1
+uv run python -m dungeonflow.grpo_toy paper/figures/grpo_jouet.png
+uv run python -m dungeonflow.grpo runs/v1/last.pt --name b4 --sizes 20 30 40 50 60 70 80 90 100 \
+    --iters 60 --graphs 16 --lr 3e-5 --w-free-frac 2 --mix 20 --pool 1000
+uv run python -m dungeonflow.sample_plans runs/b4/last.pt runs/b4/plans_test.jsonl --name "v1+GRPO"
+uv run python -m dungeonflow.evaluate runs/v1/plans_test.jsonl runs/b3/plans_test.jsonl runs/b4/plans_test.jsonl \
+    --out runs/b4/eval_test.json
 ```
 
 Les temps dépendent de la machine, et les échecs d'Edgar dépendent du délai et de la

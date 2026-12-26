@@ -77,7 +77,7 @@ Changer de modèle : `/model`. Changer d'effort : `/effort`.
 | B1 ✅ | Guidage par gradient à l'échantillonnage | Opus | medium | A4 |
 | B2 ✅ | Réentraînement sur les meilleurs plans filtrés | Sonnet | medium | A4 |
 | B3 ✅ | Affinage dérivable (type DRaFT) | **Opus** | **high** | A4 |
-| B4 | Flow-GRPO avec apprentissage progressif en taille | **Opus** | **high** | B1 |
+| B4 ✅ | Flow-GRPO avec apprentissage progressif en taille | **Opus** | **high** | B1 |
 | B5 | Évaluation complète des donjons, pass@k, figures | Sonnet, puis Opus pour l'analyse | medium | B1 à B4 |
 | G1 | **Point de décision** : le RL apporte-t-il quelque chose ? | **Vous**, avec Opus | | B5 |
 | C1 | Professeur des mosaïques : reprise ou réimplémentation | **Opus** | **high** | C0 |
@@ -261,6 +261,22 @@ dernier.
   surveillée).
 - Pourquoi Opus et high : c'est la partie la plus délicate, et ses erreurs sont
   silencieuses.
+- **Fait** (26 décembre 2026) : `dungeonflow.grpo` et `grpo_toy.py`, avec des tests
+  sur la préservation des marginales de l'EDS.
+  - Problème jouet réussi : de 35 % à 99,5 % de masse sur les modes récompensés, sans
+    perte de mode.
+  - Run final depuis `v1`, de 20 à 100 salles avec mélange des tailles, récompense
+    graduée « salles libres », environ 3 h 20.
+- **Constat** (section 11 de `resultats_preliminaires.md`) :
+  - Le chevauchement est divisé par 2 à 4 jusqu'à 100 salles, au niveau de DRaFT, sans
+    contournement visible de la récompense.
+  - La validité n'est pas débloquée : pass@16 de 4 % à 34 % à 20 salles, 0 % au-delà
+    de 30. DRaFT reste loin devant.
+  - Partir de DRaFT échoue : sa récompense est localement maximale, ce que confirme un
+    test directionnel.
+  - Pour G1 : sur ces récompenses, le RL sans gradient ne bat pas le gradient direct.
+    Il faut une récompense non dérivable qui ne soit pas une version durcie des termes
+    dérivables, par exemple la jouabilité.
 
 **B5. Évaluation complète des donjons** · Sonnet pour les calculs et les figures, Opus
 pour l'analyse, effort medium
